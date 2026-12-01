@@ -130,16 +130,19 @@ function Section({ title, file, children }: { title: string; file?: string; chil
   )
 }
 
-// a module's Advanced section, as on screen: set apart and marked optional, since most robots leave it blank
-function AdvancedBox({ children }: { children: ReactNode }) {
+// an Advanced section, as on screen: set apart and marked optional, since most robots leave it alone
+function AdvancedBox({
+  children,
+  note = "Leave blank unless this module is different from the others. Without a gearing override, this module uses the Physical Properties gearing (physicalproperties.json).",
+}: {
+  children: ReactNode
+  note?: string
+}) {
   return (
     <div className="space-y-3 rounded border border-dashed border-border p-3">
       <div>
         <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Advanced (optional)</p>
-        <p className="text-xs text-muted-foreground">
-          Leave blank unless this module is different from the others. Without a gearing override, this module uses the
-          Physical Properties gearing (physicalproperties.json).
-        </p>
+        <p className="text-xs text-muted-foreground">{note}</p>
       </div>
       {children}
     </div>
@@ -278,6 +281,9 @@ export function ConfigPrintView({ config }: { config: ConfigData }) {
             { label: "Angle stator current limit (A)", ...orDefault(config.physicalproperties.statorCurrentLimit?.angle, "20 (default)") },
           ]}
         />
+        <AdvancedBox note="Leave as is unless you want cosine compensation off on every module. Written to swervedrive.json.">
+          <BoolChoiceRow label="Cosine compensation" value={config.swervedrive.cosineCompensation ?? true} />
+        </AdvancedBox>
       </Section>
 
       <Section title="PID Properties" file="modules/pidfproperties.json (also written to pidfproperties_sim.json)">

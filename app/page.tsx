@@ -13,6 +13,8 @@ import { Upload, Download, ChevronLeft, ChevronRight, BookOpen, MessageCircle } 
 import { GyroConfig } from "@/components/gyro-config"
 import { ModuleConfig } from "@/components/module-config"
 import { PhysicalProperties } from "@/components/physical-properties"
+import { Separator } from "@/components/ui/separator"
+import { DriveAdvancedSection } from "@/components/drive-advanced"
 import { PIDFProperties } from "@/components/pidf-properties"
 import { generateZip, uploadZip } from "@/lib/zip-utils"
 import { moduleEncoderError } from "@/lib/config-options"
@@ -300,7 +302,7 @@ export default function Home() {
             </div>
 
             {/* Kept mounted, so it remembers which module type and configuration were picked when values match more than one. */}
-            <TabsContent value="properties" forceMount className="data-[state=inactive]:hidden">
+            <TabsContent value="properties" forceMount className="data-[state=inactive]:hidden space-y-6">
               <PhysicalProperties
                 config={config.physicalproperties}
                 onChange={(updated, pickedInversion) =>
@@ -310,6 +312,11 @@ export default function Home() {
                     modules: withInversion(config.modules, pickedInversion),
                   })
                 }
+              />
+              <Separator />
+              <DriveAdvancedSection
+                config={config.swervedrive}
+                onChange={(updated) => setConfig({ ...config, swervedrive: updated })}
               />
             </TabsContent>
 
