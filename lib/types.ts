@@ -10,6 +10,11 @@ export interface SwervedriveConfig {
   gyro: GyroConfig
   gyroAxis: "yaw" | "pitch" | "roll"
   gyroInvert: boolean
+  /**
+   * Slow each module's wheel by the cosine of how far the module still has to turn. YAGSL turns it on when this is
+   * left out, so it's only written to turn it off.
+   */
+  cosineCompensation?: boolean
   modules: string[]
 }
 
