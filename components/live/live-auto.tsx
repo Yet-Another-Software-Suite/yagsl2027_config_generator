@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label"
 import { swerveTopics, useLive, useModuleNames, useNtValue, useRobotState } from "@/components/live/live-context"
 import type { TuneMode } from "@/components/live/live-tuner"
 import { fitFeedforward, positionGains, velocityGain, type Feedforward, type Sample } from "@/lib/sysid"
+import { sysIdTrace } from "@/lib/sysid-trace"
 
 /** The tests, as SysId runs them: a slow ramp and a step, each way. */
 const TESTS: Record<
@@ -122,8 +123,12 @@ export function LiveAutoGains({ mode }: { mode: TuneMode }) {
       const source = sources.get(topic)
       if (!source || typeof value !== "number") return
       const velocity = value * source.scale
+      const now = performance.now()
+      const voltage = voltageAt(now)
       latest.set(source.module, velocity)
-      recording?.get(source.module)?.push({ t: timestampUs / 1e6, voltage: voltageAt(performance.now()), velocity })
+      recording?.get(source.module)?.push({ t: timestampUs / 1e6, voltage, velocity })
+      // The live graph plots these same samples while Auto runs.
+      sysIdTrace.push(mode, { t: now / 1000, module: source.module, velocity, voltage })
     })
     const fastest = () => Math.max(0, ...Array.from(latest.values()).map(Math.abs))
     const check = () => {
@@ -154,6 +159,7 @@ export function LiveAutoGains({ mode }: { mode: TuneMode }) {
       await rest()
     }
 
+    sysIdTrace.start(mode)
     try {
       // Voltage on, starting from 0 V.
       live.nt.set(t[mode].voltage, 0)
@@ -201,6 +207,7 @@ export function LiveAutoGains({ mode }: { mode: TuneMode }) {
       setStatus(null)
     } finally {
       stopListening()
+      sysIdTrace.stop(mode)
       live.nt.set(t[mode].voltage, 0)
       live.nt.set(t[mode].voltageEnabled, false)
       setBusy(false)
