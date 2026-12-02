@@ -9,6 +9,7 @@ import { swerveTopics, useLive, useModuleNames, useNtValue, useRobotState } from
 import type { TuneMode } from "@/components/live/live-tuner"
 import { fitFeedforward, positionGains, velocityGain, type Feedforward, type Sample } from "@/lib/sysid"
 import { sysIdTrace } from "@/lib/sysid-trace"
+import { fastGains, TARGET_SETTLE_SECONDS, type FastGains } from "@/lib/fast-gains"
 
 /** The tests, as SysId runs them: a slow ramp and a step, each way. */
 const TESTS: Record<
@@ -37,7 +38,17 @@ interface Result {
   delay: number
   /** Whether the robot published the delay, rather than it being typed. */
   delayPublished: boolean
+  /** The gains chosen to settle within the target, and the settling time the simulation predicts. */
+  fast: FastGains | null
 }
+
+/** The steps Auto's gains are chosen to settle: 15 degrees of azimuth, and 1 m/s of drive. */
+const AZIMUTH_TEST_STEP = 15 / 360 // rotations
+const AZIMUTH_MINIMUM_BAND = 0.5 / 360 // rotations, as the live graph's
+const DRIVE_TEST_STEP_MPS = 1
+const DRIVE_MINIMUM_BAND_MPS = 0.02 // as the live graph's
+/** When the drive's wheel size isn't known here: a 4 inch wheel. */
+const DEFAULT_WHEEL_CIRCUMFERENCE = 4 * 0.0254 * Math.PI
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -181,8 +192,16 @@ export function LiveAutoGains({ mode }: { mode: TuneMode }) {
           ? publishedDelay
           : Math.max(0, Number.parseFloat(delayMs) || 0) / 1000
       const fit = { ...ff, ka }
-      const gains =
+      // The gentlest gains that settle the test step within the target, worked out by simulating the fitted motor.
+      const wheel = circumference > 0 ? circumference : DEFAULT_WHEEL_CIRCUMFERENCE
+      const fast =
         mode === "drive"
+          ? fastGains("drive", fit, period, delay, DRIVE_TEST_STEP_MPS / wheel, DRIVE_MINIMUM_BAND_MPS / wheel)
+          : fastGains("azimuth", fit, period, delay, AZIMUTH_TEST_STEP, AZIMUTH_MINIMUM_BAND)
+      // An LQR, as SysId's, if no gains settle at all.
+      const gains = fast
+        ? { p: fast.p, i: 0, d: fast.d }
+        : mode === "drive"
           ? { p: velocityGain(fit, period, DRIVE_VELOCITY_TOLERANCE, delay), i: 0, d: 0 }
           : (() => {
               const { kp, kd } = positionGains(fit, period, AZIMUTH_POSITION_TOLERANCE, AZIMUTH_VELOCITY_TOLERANCE, delay)
@@ -200,6 +219,7 @@ export function LiveAutoGains({ mode }: { mode: TuneMode }) {
         periodAssumed: !(publishedPeriod && publishedPeriod > 0),
         delay,
         delayPublished: publishedDelay !== undefined,
+        fast,
       })
       setStatus(null)
     } catch (e) {
@@ -276,6 +296,17 @@ export function LiveAutoGains({ mode }: { mode: TuneMode }) {
           the feedback worked out for a closed loop every {Number((result.period * 1000).toPrecision(3))} ms
           {result.periodAssumed ? ", assumed since the robot doesn't publish it" : ""}, with the velocity measured{" "}
           {Number((result.delay * 1000).toPrecision(3))} ms late{result.delayPublished ? ", as the robot publishes it" : ""}. Check them against the graph, and adjust from there.
+        </p>
+      )}
+      {result?.fast && (
+        <p
+          className={result.fast.meetsTarget ? "text-xs text-foreground" : "text-xs text-amber-700 dark:text-amber-400"}
+          data-live={`${mode}-auto-settle`}
+        >
+          {result.fast.meetsTarget
+            ? `The feedback is the gentlest that settles a ${mode === "azimuth" ? "15° turn" : "1 m/s change in speed"} within ${TARGET_SETTLE_SECONDS} s: about ${result.fast.settle.toFixed(2)} s in a simulation of the fitted motor.`
+            : `No feedback settles a ${mode === "azimuth" ? "15° turn" : "1 m/s change in speed"} within ${TARGET_SETTLE_SECONDS} s with the velocity measured ${Number((result.delay * 1000).toPrecision(3))} ms late. These are the fastest gains that hold up: about ${result.fast.settle.toFixed(2)} s in a simulation of the fitted motor.`}{" "}
+          Change the setpoint to see how long it takes on the robot.
         </p>
       )}
     </div>
