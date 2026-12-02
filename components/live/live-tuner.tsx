@@ -210,10 +210,38 @@ function GainField({ topic, label, name }: { topic: string; label: string; name:
 }
 
 const WINDOW_SECONDS = 10
+/** The robot loop the SysId graph groups each wheel's samples into. */
+const LOOP_SECONDS = 0.02
 const SAMPLE_MS = 50
 
 // Categorical slots 1 to 4 of the reference chart palette, one per module; the setpoint is a neutral dashed line.
 const SERIES_VARS = ["var(--live-series-1)", "var(--live-series-2)", "var(--live-series-3)", "var(--live-series-4)"]
+
+// Both graphs' tooltips float over the chart like the site's other popovers: a border, raised with a shadow.
+const TOOLTIP_STYLE = {
+  background: "var(--popover)",
+  border: "1px solid var(--border)",
+  borderRadius: "var(--radius)",
+  boxShadow: "0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1)",
+  fontSize: 12,
+  color: "var(--popover-foreground)",
+}
+
+// A legend key drawn like its line: plain, and dashed where the line is.
+const LEGEND_ICON = "plainline" as const
+
+/** A readout's key, drawn like its line on the graph. */
+function LineKey({ color, dashed }: { color: string; dashed: boolean }) {
+  return (
+    <span
+      aria-hidden
+      className="inline-block h-0.5 w-3"
+      style={{
+        background: dashed ? `repeating-linear-gradient(90deg, ${color} 0 5px, transparent 5px 9px)` : color,
+      }}
+    />
+  )
+}
 
 /**
  * Each module's line shifted by half turns, so its latest point is nearest the setpoint. The robot publishes the
@@ -346,21 +374,20 @@ function SetpointTrace({ mode }: { mode: TuneMode }) {
               tickFormatter={(v) => `${Number(v.toFixed(2))}${mode === "azimuth" ? "°" : ""}`}
               stroke="var(--border)"
               domain={["auto", "auto"]}
+              // Symbols follow the number, as °; a word unit labels the axis, as on the SysId graph.
+              label={
+                mode === "drive"
+                  ? { value: "m/s", angle: -90, position: "insideLeft", fontSize: 11, fill: "var(--muted-foreground)" }
+                  : undefined
+              }
             />
             <Tooltip
               isAnimationActive={false}
               formatter={(v, name) => [fmt(v), name]}
               labelFormatter={(l) => (typeof l === "number" ? `${l.toFixed(1)} s` : "")}
-              contentStyle={{
-                background: "var(--popover)",
-                border: "1px solid var(--border)",
-                borderRadius: "var(--radius)",
-                boxShadow: "0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1)",
-                fontSize: 12,
-                color: "var(--popover-foreground)",
-              }}
+              contentStyle={TOOLTIP_STYLE}
             />
-            <Legend wrapperStyle={{ fontSize: 12 }} />
+            <Legend wrapperStyle={{ fontSize: 12 }} iconType={LEGEND_ICON} />
             {modules.map((m, i) => (
               <Line
                 key={m}
@@ -494,12 +521,17 @@ function SysIdTrace({ mode }: { mode: TuneMode }) {
   useEffect(() => {
     const id = setInterval(() => {
       const now = performance.now() / 1000
-      const rows: Sample[] = []
+      // One row a robot loop, holding every wheel measured in it, so the tooltip lists them all.
+      const rows = new Map<number, Sample>()
       for (const s of sysIdTrace.samples(mode)) {
         if (s.t < now - WINDOW_SECONDS) continue
-        rows.push({ t: s.t - now, [s.module]: s.velocity, voltage: s.voltage })
+        const loop = Math.round(s.t / LOOP_SECONDS)
+        const row = rows.get(loop) ?? { t: loop * LOOP_SECONDS - now }
+        row[s.module] = s.velocity
+        row.voltage = s.voltage
+        rows.set(loop, row)
       }
-      setData(rows)
+      setData(Array.from(rows.values()).sort((a, b) => a.t - b.t))
     }, 100)
     return () => clearInterval(id)
   }, [mode])
@@ -547,15 +579,9 @@ function SysIdTrace({ mode }: { mode: TuneMode }) {
               isAnimationActive={false}
               formatter={(v, name) => [fmt(v, name), name]}
               labelFormatter={(l) => (typeof l === "number" ? `${l.toFixed(1)} s` : "")}
-              contentStyle={{
-                background: "var(--popover)",
-                border: "1px solid var(--border)",
-                borderRadius: "var(--radius)",
-                fontSize: 12,
-                color: "var(--popover-foreground)",
-              }}
+              contentStyle={TOOLTIP_STYLE}
             />
-            <Legend wrapperStyle={{ fontSize: 12 }} />
+            <Legend wrapperStyle={{ fontSize: 12 }} iconType={LEGEND_ICON} />
             {modules.map((m, i) => (
               <Line
                 key={m}
@@ -602,8 +628,12 @@ function LatestSysIdReadings({
   for (const row of data) for (const [k, v] of Object.entries(row)) if (k !== "t" && typeof v === "number") latest[k] = v
   return (
     <dl className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
-      {["voltage", ...modules].map((name) => (
+      {["voltage", ...modules].map((name, i) => (
         <div key={name} className="flex items-center gap-1.5">
+          <LineKey
+            color={i === 0 ? "var(--foreground)" : SERIES_VARS[(i - 1) % SERIES_VARS.length]}
+            dashed={i === 0}
+          />
           <dt className="text-muted-foreground">{name}</dt>
           <dd className="font-mono tabular-nums text-foreground">{format(latest[name], name) || "-"}</dd>
         </div>
@@ -627,17 +657,8 @@ function LatestReadings({
     <dl className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
       {["setpoint", ...modules].map((name, i) => (
         <div key={name} className="flex items-center gap-1.5">
-          <span
-            aria-hidden
-            className="inline-block h-0.5 w-3"
-            style={{
-              // The setpoint is dashed on the chart, so its key is too.
-              background:
-                i === 0
-                  ? "repeating-linear-gradient(90deg, var(--foreground) 0 5px, transparent 5px 9px)"
-                  : SERIES_VARS[(i - 1) % SERIES_VARS.length],
-            }}
-          />
+          {/* The setpoint is dashed on the chart, so its key is too. */}
+          <LineKey color={i === 0 ? "var(--foreground)" : SERIES_VARS[(i - 1) % SERIES_VARS.length]} dashed={i === 0} />
           <dt className="text-muted-foreground">{name}</dt>
           <dd className="font-mono tabular-nums text-foreground">{format(sample[name]) || "-"}</dd>
         </div>
