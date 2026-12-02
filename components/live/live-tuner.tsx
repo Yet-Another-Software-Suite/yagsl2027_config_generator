@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react"
-import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
+import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -227,10 +227,24 @@ const TOOLTIP_STYLE = {
   color: "var(--popover-foreground)",
 }
 
-// A legend key drawn like its line: plain, and dashed where the line is.
-const LEGEND_ICON = "plainline" as const
+/**
+ * A graph's tooltip on touch: Recharts shows it while a finger drags across the graph and leaves it up after the finger
+ * lifts. Hide it when the touch ends; the next touch or mouse move shows it again.
+ */
+function useTouchTooltip() {
+  const [touchEnded, setTouchEnded] = useState(false)
+  return {
+    active: touchEnded ? false : undefined,
+    handlers: {
+      onTouchStart: () => setTouchEnded(false),
+      onTouchEnd: () => setTouchEnded(true),
+      onTouchCancel: () => setTouchEnded(true),
+      onMouseMove: () => setTouchEnded(false),
+    },
+  }
+}
 
-/** A readout's key, drawn like its line on the graph. */
+/** A readout's key, drawn like its line on the graph. The readouts under each graph are its legend. */
 function LineKey({ color, dashed }: { color: string; dashed: boolean }) {
   return (
     <span
@@ -348,6 +362,7 @@ function SetpointTrace({ mode }: { mode: TuneMode }) {
 
   const unit = mode === "azimuth" ? "°" : " m/s"
   const fmt = (v: unknown) => (typeof v === "number" ? `${v.toFixed(mode === "azimuth" ? 1 : 2)}${unit}` : "")
+  const touchTooltip = useTouchTooltip()
 
   return (
     <figure className="live-chart space-y-1">
@@ -355,7 +370,7 @@ function SetpointTrace({ mode }: { mode: TuneMode }) {
         {mode === "azimuth" ? "Module angle against the setpoint" : "Wheel speed against the setpoint"}, last{" "}
         {WINDOW_SECONDS} seconds
       </figcaption>
-      <div className="h-56 w-full rounded-sm border border-border bg-background short:h-36">
+      <div className="h-56 w-full rounded-sm border border-border bg-background short:h-36" {...touchTooltip.handlers}>
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={data} margin={{ top: 8, right: 12, bottom: 4, left: 0 }}>
             <CartesianGrid stroke="var(--border)" vertical={false} />
@@ -382,12 +397,12 @@ function SetpointTrace({ mode }: { mode: TuneMode }) {
               }
             />
             <Tooltip
+              active={touchTooltip.active}
               isAnimationActive={false}
               formatter={(v, name) => [fmt(v), name]}
               labelFormatter={(l) => (typeof l === "number" ? `${l.toFixed(1)} s` : "")}
               contentStyle={TOOLTIP_STYLE}
             />
-            <Legend wrapperStyle={{ fontSize: 12 }} iconType={LEGEND_ICON} />
             {modules.map((m, i) => (
               <Line
                 key={m}
@@ -536,6 +551,7 @@ function SysIdTrace({ mode }: { mode: TuneMode }) {
     return () => clearInterval(id)
   }, [mode])
 
+  const touchTooltip = useTouchTooltip()
   const fmt = (v: unknown, name?: unknown) =>
     typeof v === "number" ? (name === "voltage" ? `${v.toFixed(2)} V` : `${v.toFixed(3)} rot/s`) : ""
 
@@ -544,7 +560,7 @@ function SysIdTrace({ mode }: { mode: TuneMode }) {
       <figcaption className="text-xs font-medium text-foreground">
         What Auto&apos;s fit records: each wheel&apos;s speed and the voltage, last {WINDOW_SECONDS} seconds
       </figcaption>
-      <div className="h-56 w-full rounded-sm border border-border bg-background short:h-36">
+      <div className="h-56 w-full rounded-sm border border-border bg-background short:h-36" {...touchTooltip.handlers}>
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={data} margin={{ top: 8, right: 4, bottom: 4, left: 0 }}>
             <CartesianGrid stroke="var(--border)" vertical={false} />
@@ -576,12 +592,12 @@ function SysIdTrace({ mode }: { mode: TuneMode }) {
               domain={["auto", "auto"]}
             />
             <Tooltip
+              active={touchTooltip.active}
               isAnimationActive={false}
               formatter={(v, name) => [fmt(v, name), name]}
               labelFormatter={(l) => (typeof l === "number" ? `${l.toFixed(1)} s` : "")}
               contentStyle={TOOLTIP_STYLE}
             />
-            <Legend wrapperStyle={{ fontSize: 12 }} iconType={LEGEND_ICON} />
             {modules.map((m, i) => (
               <Line
                 key={m}
