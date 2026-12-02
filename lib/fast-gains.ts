@@ -5,6 +5,11 @@
 // effect a robot loop after it is sent, and the battery limits the voltage. Gains are searched for the gentlest ones
 // that settle within the target, judged as the live graph judges settling, that still settle if the motor is slower to
 // accelerate and the measurement arrives a whole delay later too, as a velocity filter's would.
+//
+// In a simulation stepped every robot loop, a motor that reaches its speed within a step looks the same whatever its
+// kA, so the fitted kA can come out far too large, and gains chosen for it put D on a velocity a whole step old: the
+// output then flips each step and the module oscillates. In simulation the gains must also settle a motor that reaches
+// its speed within FAST_MOTOR_SECONDS.
 
 import type { Feedforward } from "@/lib/sysid"
 
@@ -25,6 +30,9 @@ const HORIZON = 1
 
 /** A setpoint sent from the page takes effect on the robot's next loop. */
 const ROBOT_LOOP = 0.02
+
+/** In simulation, the gains must also settle a motor this quick to reach its speed: kA / kV, in seconds. */
+const FAST_MOTOR_SECONDS = 0.002
 
 export type FastGainsMode = "azimuth" | "drive"
 
@@ -106,6 +114,8 @@ function settleTime(mode: FastGainsMode, plant: Plant, p: number, d: number, ste
  *
  * @param step The test step: 15 degrees of azimuth, in rotations, or a drive speed, in rotations per second.
  * @param minimumBand The smallest settling band, in the same units as the step.
+ * @param simulation Whether the robot is a simulation, whose kA the fit can't be sure of: the gains must also settle a
+ * motor that reaches its speed within FAST_MOTOR_SECONDS.
  */
 export function fastGains(
   mode: FastGainsMode,
@@ -114,6 +124,7 @@ export function fastGains(
   delay: number,
   step: number,
   minimumBand: number,
+  simulation = false,
 ): FastGains | null {
   const ks = Math.max(0, ff.ks)
   const kv = ff.kv
@@ -122,6 +133,7 @@ export function fastGains(
   if (!(kv > 0) || !(period > 0)) return null
   const nominal: Plant = { ks, kv, ka, hold: Math.max(period, delay), delay: 0 }
   const harder: Plant = { ...nominal, ka: ka * 1.5, delay: Math.max(delay, period) }
+  const faster: Plant = { ...nominal, ka: kv * FAST_MOTOR_SECONDS }
 
   const candidates: { p: number; d: number }[] = []
   if (mode === "azimuth") {
@@ -145,6 +157,7 @@ export function fastGains(
     if (!Number.isFinite(settle)) continue
     const harderSettle = settleTime(mode, harder, p, d, step, minimumBand)
     if (!Number.isFinite(harderSettle)) continue
+    if (simulation && !Number.isFinite(settleTime(mode, faster, p, d, step, minimumBand))) continue
     const result = { p, d, settle, step, meetsTarget: false }
     if (settle <= TARGET_SETTLE_SECONDS && harderSettle <= TARGET_SETTLE_SECONDS * 1.25) {
       // Candidates rise in aggressiveness, so the first that meets the target is the gentlest.

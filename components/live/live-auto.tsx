@@ -194,10 +194,12 @@ export function LiveAutoGains({ mode }: { mode: TuneMode }) {
       const fit = { ...ff, ka }
       // The gentlest gains that settle the test step within the target, worked out by simulating the fitted motor.
       const wheel = circumference > 0 ? circumference : DEFAULT_WHEEL_CIRCUMFERENCE
+      // A simulation stepped every robot loop can't show the fit how quickly the motor accelerates.
+      const simulation = live.connectedTarget?.kind === "sim"
       const fast =
         mode === "drive"
-          ? fastGains("drive", fit, period, delay, DRIVE_TEST_STEP_MPS / wheel, DRIVE_MINIMUM_BAND_MPS / wheel)
-          : fastGains("azimuth", fit, period, delay, AZIMUTH_TEST_STEP, AZIMUTH_MINIMUM_BAND)
+          ? fastGains("drive", fit, period, delay, DRIVE_TEST_STEP_MPS / wheel, DRIVE_MINIMUM_BAND_MPS / wheel, simulation)
+          : fastGains("azimuth", fit, period, delay, AZIMUTH_TEST_STEP, AZIMUTH_MINIMUM_BAND, simulation)
       // An LQR, as SysId's, if no gains settle at all.
       const gains = fast
         ? { p: fast.p, i: 0, d: fast.d }
