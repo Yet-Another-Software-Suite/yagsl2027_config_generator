@@ -3,8 +3,11 @@
 // never drift apart.
 export const MOTOR_TYPES = [
   "talonfx_krakenx44",
+  "talonfx_krakenx44foc",
   "talonfx_krakenx60",
+  "talonfx_krakenx60foc",
   "talonfx_falcon",
+  "talonfx_falconfoc",
   "talonfxs_neo",
   "talonfxs_neo2",
   "talonfxs_neo550",
@@ -44,6 +47,10 @@ const MOTOR_NAMES: Record<string, string> = {
   krakenx44: "Kraken X44",
   krakenx60: "Kraken X60",
   falcon: "Falcon 500",
+  // FOC needs a Phoenix Pro license on the TalonFX.
+  krakenx44foc: "Kraken X44 (FOC)",
+  krakenx60foc: "Kraken X60 (FOC)",
+  falconfoc: "Falcon 500 (FOC)",
   neo: "NEO",
   neo2: "NEO 2.0",
   neo550: "NEO 550",
