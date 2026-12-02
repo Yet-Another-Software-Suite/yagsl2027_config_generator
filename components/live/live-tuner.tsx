@@ -338,7 +338,14 @@ function SetpointTrace({ mode }: { mode: TuneMode }) {
     })
     const id = setInterval(() => {
       const now = (performance.now() - start) / 1000
-      readSetpoint(performance.now() / 1000)
+      const at = performance.now() / 1000
+      readSetpoint(at)
+      // NetworkTables only sends a value when it changes, so a module holding perfectly still sends nothing. Check
+      // each module's latest value now too, so holding still counts as staying settled.
+      for (const [topic, module] of measuredTopics) {
+        const v = live.nt.get<number>(topic)
+        if (typeof v === "number") tracker.measurementAt(module, mode === "azimuth" ? v * 360 : v, at)
+      }
       const sp = live.nt.get<number>(setpointTopic)
       const sample: Sample = { t: now, setpoint: sp === undefined ? null : sp }
       for (const m of names) {
