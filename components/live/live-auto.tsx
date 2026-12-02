@@ -11,15 +11,19 @@ import { fitFeedforward, positionGains, velocityGain, type Feedforward, type Sam
 import { sysIdTrace } from "@/lib/sysid-trace"
 import { fastGains, TARGET_SETTLE_SECONDS, type FastGains } from "@/lib/fast-gains"
 
-/** The tests, as SysId runs them: a slow ramp and a step, each way. */
-const TESTS: Record<
-  TuneMode,
-  { rampVoltsPerSecond: number; rampMax: number; step: number; stepSeconds: number; maxSpeed: number }
-> = {
+/**
+ * The tests, as SysId runs them: a slow ramp up to the test voltage and a step at it, each way. A test ends early once
+ * a wheel passes maxSpeed, in rotations per second.
+ */
+const TESTS: Record<TuneMode, { rampSeconds: number; stepSeconds: number; maxSpeed: number }> = {
   // Rotations per second of the wheel: about 3 m/s on a 4 inch wheel.
-  drive: { rampVoltsPerSecond: 1, rampMax: 6, step: 4, stepSeconds: 1.5, maxSpeed: 9.5 },
-  azimuth: { rampVoltsPerSecond: 0.5, rampMax: 3, step: 2, stepSeconds: 1, maxSpeed: 8 },
+  drive: { rampSeconds: 6, stepSeconds: 1.5, maxSpeed: 9.5 },
+  azimuth: { rampSeconds: 6, stepSeconds: 1, maxSpeed: 8 },
 }
+
+/** The test voltage Auto starts with, and the most it allows: the battery's. */
+const DEFAULT_TEST_VOLTS = 10
+const MAX_TEST_VOLTS = 12
 
 /** The errors worth the maximum effort, for the LQR: a velocity loop's, and a position loop's. */
 const DRIVE_VELOCITY_TOLERANCE = 1 // rotations per second, as SysId's default of 1
@@ -66,6 +70,8 @@ export function LiveAutoGains({ mode }: { mode: TuneMode }) {
   const voltageTopic = useNtValue<boolean>(t[mode].voltageEnabled)
   const state = useRobotState()
   const [wheelInches, setWheelInches] = useState("4")
+  // The step's voltage, and the top of the slow ramp.
+  const [testVolts, setTestVolts] = useState(String(DEFAULT_TEST_VOLTS))
   // How long the velocity takes to reach the closed loop: a robot loop in simulation, plus any filtering by the
   // motor controller on a robot.
   const [delayMs, setDelayMs] = useState("20")
@@ -98,6 +104,12 @@ export function LiveAutoGains({ mode }: { mode: TuneMode }) {
     setResult(null)
     cancel.current = false
     const spec = TESTS[mode]
+    const volts = Number.parseFloat(testVolts)
+    if (!(volts > 0 && volts <= MAX_TEST_VOLTS)) {
+      setError(`Type a test voltage above 0 V and up to ${MAX_TEST_VOLTS} V.`)
+      setBusy(false)
+      return
+    }
     const circumference = (Number.parseFloat(wheelInches) * 0.0254 * Math.PI) || 0
     if (needsWheel && !(circumference > 0)) {
       setError("Type the wheel diameter first.")
@@ -176,11 +188,11 @@ export function LiveAutoGains({ mode }: { mode: TuneMode }) {
       live.nt.set(t[mode].voltage, 0)
       live.nt.set(t[mode].voltageEnabled, true)
       await sleep(300)
-      const rampSeconds = spec.rampMax / spec.rampVoltsPerSecond
-      await test("Slowly forward", (s) => s * spec.rampVoltsPerSecond, rampSeconds)
-      await test("Slowly backward", (s) => -s * spec.rampVoltsPerSecond, rampSeconds)
-      await test("Quickly forward", () => spec.step, spec.stepSeconds)
-      await test("Quickly backward", () => -spec.step, spec.stepSeconds)
+      const rampVoltsPerSecond = volts / spec.rampSeconds
+      await test("Slowly forward", (s) => s * rampVoltsPerSecond, spec.rampSeconds)
+      await test("Slowly backward", (s) => -s * rampVoltsPerSecond, spec.rampSeconds)
+      await test("Quickly forward", () => volts, spec.stepSeconds)
+      await test("Quickly backward", () => -volts, spec.stepSeconds)
       setStatus("Working out the gains")
       const ff = fitFeedforward(tests)
       if (!ff || !(ff.kv > 0)) throw new Error("The motors didn't move enough to work out the gains.")
@@ -250,6 +262,23 @@ export function LiveAutoGains({ mode }: { mode: TuneMode }) {
             Auto
           </Button>
         )}
+        <div className="flex items-center gap-1">
+          <Label htmlFor={`${mode}-test-volts`} className="text-xs">
+            Voltage
+          </Label>
+          <Input
+            id={`${mode}-test-volts`}
+            className="h-7 w-16"
+            type="number"
+            min={0}
+            max={MAX_TEST_VOLTS}
+            step={0.5}
+            value={testVolts}
+            disabled={busy}
+            onChange={(e) => setTestVolts(e.target.value)}
+          />
+          <span className="text-xs text-muted-foreground">V</span>
+        </div>
         {publishedDelay === undefined && (
           <div className="flex items-center gap-1">
             <Label htmlFor={`${mode}-delay`} className="text-xs">
@@ -286,8 +315,8 @@ export function LiveAutoGains({ mode }: { mode: TuneMode }) {
         )}
         <span className="text-xs text-muted-foreground">
           {mode === "drive"
-            ? "Drives every wheel slowly, then quickly, each way, and works out all six gains."
-            : "Turns every wheel slowly, then quickly, each way, and works out all six gains."}
+            ? "Drives every wheel slowly up to the voltage, then at it, each way, and works out all six gains."
+            : "Turns every wheel slowly up to the voltage, then at it, each way, and works out all six gains."}
         </span>
       </div>
       {!ready && !busy && <p className="text-xs text-muted-foreground">Turn {mode} tuning on to use Auto.</p>}
