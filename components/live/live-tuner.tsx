@@ -213,9 +213,28 @@ const SAMPLE_MS = 50
 // Categorical slots 1 to 4 of the reference chart palette, one per module; the setpoint is a neutral dashed line.
 const SERIES_VARS = ["var(--live-series-1)", "var(--live-series-2)", "var(--live-series-3)", "var(--live-series-4)"]
 
-function wrapDegrees(deg: number) {
-  const w = ((((deg + 180) % 360) + 360) % 360) - 180
-  return w === -180 ? 180 : w
+/**
+ * Each module's line shifted by half turns, so its latest point is nearest the setpoint. The robot publishes the
+ * angle without wrapping it, and the closed loop takes a wheel to whichever way of pointing along the setpoint is
+ * closest, flipping it around and reversing the drive if that is nearer. The whole window is shifted together, so a
+ * line never jumps, even while a wheel spins round and round.
+ */
+function nearestHalfTurn(buffer: Sample[], modules: string[]): Sample[] {
+  const latest = buffer[buffer.length - 1]
+  const setpoint = latest?.setpoint ?? 0
+  const shift: Record<string, number> = {}
+  for (const m of modules) {
+    const v = latest?.[m]
+    shift[m] = typeof v === "number" ? 180 * Math.round((v - setpoint) / 180) : 0
+  }
+  return buffer.map((s) => {
+    const shifted: Sample = { ...s }
+    for (const m of modules) {
+      const v = s[m]
+      if (typeof v === "number") shifted[m] = v - shift[m]
+    }
+    return shifted
+  })
 }
 
 type Sample = { t: number } & Record<string, number | null>
@@ -237,15 +256,18 @@ export function LiveTrace({ mode }: { mode: TuneMode }) {
     const id = setInterval(() => {
       const now = (performance.now() - start) / 1000
       const sp = live.nt.get<number>(mode === "azimuth" ? t.azimuth.angle : t.drive.velocity)
-      const sample: Sample = { t: now, setpoint: sp === undefined ? null : mode === "azimuth" ? wrapDegrees(sp) : sp }
+      const sample: Sample = { t: now, setpoint: sp === undefined ? null : sp }
       for (const m of names) {
         const v = live.nt.get<number>(mode === "azimuth" ? t.azimuth.measured(m) : t.drive.measured(m))
-        sample[m] = v === undefined ? null : mode === "azimuth" ? wrapDegrees(v * 360) : v
+        sample[m] = v === undefined ? null : mode === "azimuth" ? v * 360 : v
       }
       buffer.push(sample)
       while (buffer.length && buffer[0].t < now - WINDOW_SECONDS) buffer.shift()
       // Sample twenty times a second, redraw ten.
-      if (++tick % 2 === 0) setData(buffer.map((s) => ({ ...s, t: s.t - now })))
+      if (++tick % 2 === 0) {
+        const shown = mode === "azimuth" ? nearestHalfTurn(buffer, names) : buffer
+        setData(shown.map((s) => ({ ...s, t: s.t - now })))
+      }
     }, SAMPLE_MS)
     return () => clearInterval(id)
   }, [live.nt, live.driveName, mode, moduleKey])

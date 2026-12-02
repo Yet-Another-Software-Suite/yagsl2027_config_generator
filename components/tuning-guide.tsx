@@ -266,8 +266,7 @@ function LiveTuningSteps({
                   "    .withRotationController(new PIDController(1, 0, 0))",
                   '    .withTelemetry("swerve", new SwerveDriveTelemetryConfig(TelemetryVerbosity.HIGH));',
                   "",
-                  'SwerveParser.parse(new File(Filesystem.getDeployDirectory(), "swerve/base"));',
-                  "drive = SwerveParser.createSwerveDrive(cfg);",
+                  'drive = SwerveParser.createSwerveDrive(new File(Filesystem.getDeployDirectory(), "swerve/base"), cfg);',
                 ].map((line, i) => (
                   <div key={i}>{line || " "}</div>
                 ))}
