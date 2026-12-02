@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useId, useRef, useState } from "react"
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react"
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -9,6 +9,7 @@ import { Switch } from "@/components/ui/switch"
 import { cn } from "@/lib/utils"
 import { GAIN_KEYS, swerveTopics, useLive, useModuleNames, useNtValue, type GainKey } from "@/components/live/live-context"
 import { LiveAutoGains } from "@/components/live/live-auto"
+import { sysIdTrace } from "@/lib/sysid-trace"
 
 export type TuneMode = "azimuth" | "drive"
 
@@ -239,8 +240,21 @@ function nearestHalfTurn(buffer: Sample[], modules: string[]): Sample[] {
 
 type Sample = { t: number } & Record<string, number | null>
 
-/** A rolling graph of the setpoint against what every module does. */
+/**
+ * A rolling graph of the setpoint against what every module does. While Auto runs, it plots the samples Auto's SysId
+ * fit records instead.
+ */
 export function LiveTrace({ mode }: { mode: TuneMode }) {
+  const autoRunning = useSyncExternalStore(
+    sysIdTrace.subscribe,
+    () => sysIdTrace.isRunning(mode),
+    () => false,
+  )
+  return autoRunning ? <SysIdTrace mode={mode} /> : <SetpointTrace mode={mode} />
+}
+
+/** The setpoint against what every module does. */
+function SetpointTrace({ mode }: { mode: TuneMode }) {
   const live = useLive()
   const modules = useModuleNames()
   const moduleKey = modules.join("|")
@@ -342,6 +356,135 @@ export function LiveTrace({ mode }: { mode: TuneMode }) {
       </div>
       <LatestReadings sample={data[data.length - 1]} modules={modules} format={fmt} />
     </figure>
+  )
+}
+
+/**
+ * What Auto's SysId fit records, as it records it: each wheel's speed in rotations per second, and the voltage Auto had
+ * sent when each speed was measured. The same samples, not a second reading of the robot.
+ */
+function SysIdTrace({ mode }: { mode: TuneMode }) {
+  const modules = useModuleNames()
+  const [data, setData] = useState<Sample[]>([])
+
+  useEffect(() => {
+    const id = setInterval(() => {
+      const now = performance.now() / 1000
+      const rows: Sample[] = []
+      for (const s of sysIdTrace.samples(mode)) {
+        if (s.t < now - WINDOW_SECONDS) continue
+        rows.push({ t: s.t - now, [s.module]: s.velocity, voltage: s.voltage })
+      }
+      setData(rows)
+    }, 100)
+    return () => clearInterval(id)
+  }, [mode])
+
+  const fmt = (v: unknown, name?: unknown) =>
+    typeof v === "number" ? (name === "voltage" ? `${v.toFixed(2)} V` : `${v.toFixed(3)} rot/s`) : ""
+
+  return (
+    <figure className="live-chart space-y-1" data-live={`${mode}-sysid-trace`}>
+      <figcaption className="text-xs font-medium text-foreground">
+        What Auto&apos;s fit records: each wheel&apos;s speed and the voltage, last {WINDOW_SECONDS} seconds
+      </figcaption>
+      <div className="h-56 w-full rounded-sm border border-border bg-background short:h-36">
+        <ResponsiveContainer width="100%" height="100%">
+          <LineChart data={data} margin={{ top: 8, right: 4, bottom: 4, left: 0 }}>
+            <CartesianGrid stroke="var(--border)" vertical={false} />
+            <XAxis
+              dataKey="t"
+              type="number"
+              domain={[-WINDOW_SECONDS, 0]}
+              ticks={[-10, -8, -6, -4, -2, 0]}
+              tickFormatter={(v) => `${v}s`}
+              tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
+              stroke="var(--border)"
+            />
+            <YAxis
+              yAxisId="speed"
+              width={52}
+              tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
+              tickFormatter={(v) => `${Number(v.toFixed(2))}`}
+              stroke="var(--border)"
+              domain={["auto", "auto"]}
+              label={{ value: "rot/s", angle: -90, position: "insideLeft", fontSize: 11, fill: "var(--muted-foreground)" }}
+            />
+            <YAxis
+              yAxisId="volts"
+              orientation="right"
+              width={44}
+              tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
+              tickFormatter={(v) => `${Number(v.toFixed(1))} V`}
+              stroke="var(--border)"
+              domain={["auto", "auto"]}
+            />
+            <Tooltip
+              isAnimationActive={false}
+              formatter={(v, name) => [fmt(v, name), name]}
+              labelFormatter={(l) => (typeof l === "number" ? `${l.toFixed(1)} s` : "")}
+              contentStyle={{
+                background: "var(--popover)",
+                border: "1px solid var(--border)",
+                borderRadius: "var(--radius)",
+                fontSize: 12,
+                color: "var(--popover-foreground)",
+              }}
+            />
+            <Legend wrapperStyle={{ fontSize: 12 }} />
+            {modules.map((m, i) => (
+              <Line
+                key={m}
+                yAxisId="speed"
+                dataKey={m}
+                name={m}
+                dot={false}
+                stroke={SERIES_VARS[i % SERIES_VARS.length]}
+                strokeWidth={2}
+                isAnimationActive={false}
+                connectNulls
+              />
+            ))}
+            <Line
+              yAxisId="volts"
+              dataKey="voltage"
+              name="voltage"
+              dot={false}
+              stroke="var(--foreground)"
+              strokeWidth={2}
+              strokeDasharray="5 4"
+              isAnimationActive={false}
+              connectNulls
+            />
+          </LineChart>
+        </ResponsiveContainer>
+      </div>
+      <LatestSysIdReadings data={data} modules={modules} format={fmt} />
+    </figure>
+  )
+}
+
+/** The latest speed of every wheel and the latest voltage, as text. */
+function LatestSysIdReadings({
+  data,
+  modules,
+  format,
+}: {
+  data: Sample[]
+  modules: string[]
+  format: (v: unknown, name?: unknown) => string
+}) {
+  const latest: Sample = { t: 0 }
+  for (const row of data) for (const [k, v] of Object.entries(row)) if (k !== "t" && typeof v === "number") latest[k] = v
+  return (
+    <dl className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+      {["voltage", ...modules].map((name) => (
+        <div key={name} className="flex items-center gap-1.5">
+          <dt className="text-muted-foreground">{name}</dt>
+          <dd className="font-mono tabular-nums text-foreground">{format(latest[name], name) || "-"}</dd>
+        </div>
+      ))}
+    </dl>
   )
 }
 
