@@ -74,7 +74,8 @@ export class SettlingTracker {
   /** A module's measurement at time t, in seconds. */
   measurementAt(module: string, value: number, t: number) {
     const step = this.step
-    if (!step || !step.enteredAt.has(module)) return
+    // A measurement taken before the step, arriving after it, says nothing about the step.
+    if (!step || !step.enteredAt.has(module) || t < step.at) return
     const error = this.error(value, step.to)
     step.errors.set(module, error)
     if (step.settled.has(module)) return

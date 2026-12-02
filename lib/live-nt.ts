@@ -125,6 +125,11 @@ export class LiveNT {
     return this.status
   }
 
+  /** The robot's NetworkTables server time now, in microseconds, or null before the clocks are synchronized. */
+  getServerTimeUs(): number | null {
+    return this.client?.getServerTime_us() ?? null
+  }
+
   getHost(): string | null {
     return this.host
   }
