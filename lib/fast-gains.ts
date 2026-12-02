@@ -1,9 +1,10 @@
 // Auto's feedback gains, chosen for the modules to settle within a target time.
 //
-// The fitted motor, V = kS·sgn(v) + kV·v + kA·a, is simulated as the robot runs it: the closed loop computes its output
-// once a period from measurements that arrive late, and the battery limits the voltage. Gains are searched for the
-// gentlest ones that settle within the target, judged as the live graph judges settling, that still settle if the
-// motor is slower to accelerate or the measurements later than measured.
+// The fitted motor, V = kS·sgn(v) + kV·v + kA·a, is simulated as the robot runs it: the closed loop's output holds for
+// the measurement delay, as a simulation stepped that often or a sensor updated that often holds it, the setpoint takes
+// effect a robot loop after it is sent, and the battery limits the voltage. Gains are searched for the gentlest ones
+// that settle within the target, judged as the live graph judges settling, that still settle if the motor is slower to
+// accelerate and the measurement arrives a whole delay later too, as a velocity filter's would.
 
 import type { Feedforward } from "@/lib/sysid"
 
@@ -22,6 +23,9 @@ const MAX_VOLTS = 12
 /** How long each response is simulated, in seconds: long enough to see it settle or not. */
 const HORIZON = 1
 
+/** A setpoint sent from the page takes effect on the robot's next loop. */
+const ROBOT_LOOP = 0.02
+
 export type FastGainsMode = "azimuth" | "drive"
 
 export interface FastGains {
@@ -39,7 +43,9 @@ interface Plant {
   ks: number
   kv: number
   ka: number
-  period: number
+  /** How long the closed loop's output holds, in seconds. */
+  hold: number
+  /** How late each measurement arrives on top of that, in seconds. */
   delay: number
 }
 
@@ -48,11 +54,11 @@ interface Plant {
  * too far past the setpoint.
  */
 function settleTime(mode: FastGainsMode, plant: Plant, p: number, d: number, step: number, minimumBand: number): number {
-  const { ks, kv, ka, period, delay } = plant
-  const dt = Math.min(period / 4, 0.00025)
+  const { ks, kv, ka, hold, delay } = plant
+  const dt = Math.min(hold / 4, 0.00025)
   const steps = Math.ceil(HORIZON / dt)
   const delaySteps = Math.max(0, Math.round(delay / dt))
-  const controlEvery = Math.max(1, Math.round(period / dt))
+  const controlEvery = Math.max(1, Math.round(hold / dt))
   const band = Math.max(SETTLED_FRACTION * Math.abs(step), minimumBand)
   // Position, in rotations, and velocity, in rotations per second.
   let x = 0
@@ -82,7 +88,8 @@ function settleTime(mode: FastGainsMode, plant: Plant, p: number, d: number, ste
     v += a * dt
     x += v * dt
     const measured = mode === "azimuth" ? x : v
-    const t = (i + 1) * dt
+    // Timed from when the setpoint was sent, a robot loop before it takes effect.
+    const t = (i + 1) * dt + ROBOT_LOOP
     if (Math.abs(measured - step) > band) lastOutside = t
     peak = Math.max(peak, Math.sign(step) * measured)
     if (!Number.isFinite(measured) || Math.abs(measured) > 100 * Math.abs(step)) return Infinity
@@ -93,8 +100,9 @@ function settleTime(mode: FastGainsMode, plant: Plant, p: number, d: number, ste
 }
 
 /**
- * The gentlest gains that settle the test step within the target, holding up if the motor is 50% slower to accelerate
- * and the measurements a period later. When none do, the fastest that hold up.
+ * The gentlest gains that settle the test step within the target, timed from when the setpoint is sent, holding up if
+ * the motor is 50% slower to accelerate and each measurement arrives a whole delay later. When none do, the fastest
+ * that hold up.
  *
  * @param step The test step: 15 degrees of azimuth, in rotations, or a drive speed, in rotations per second.
  * @param minimumBand The smallest settling band, in the same units as the step.
@@ -112,8 +120,8 @@ export function fastGains(
   // A motor with no measurable kA is modeled as one that reaches its speed within a robot loop.
   const ka = Math.max(ff.ka, kv * 0.002)
   if (!(kv > 0) || !(period > 0)) return null
-  const nominal: Plant = { ks, kv, ka, period, delay: Math.max(delay, 0) }
-  const harder: Plant = { ...nominal, ka: ka * 1.5, delay: nominal.delay + period }
+  const nominal: Plant = { ks, kv, ka, hold: Math.max(period, delay), delay: 0 }
+  const harder: Plant = { ...nominal, ka: ka * 1.5, delay: Math.max(delay, period) }
 
   const candidates: { p: number; d: number }[] = []
   if (mode === "azimuth") {
