@@ -316,7 +316,8 @@ function SetpointTrace({ mode }: { mode: TuneMode }) {
     const start = performance.now()
     let tick = 0
     const setpointTopic = mode === "azimuth" ? t.azimuth.angle : t.drive.velocity
-    // Timed from each measurement as it arrives, about every robot loop, rather than from the graph's samples.
+    // Timed on the robot's clock: each measurement by when the robot took it, about every robot loop, and a setpoint
+    // change by when the page sent it. Not by when values reach the browser, which is later.
     const tracker = new SettlingTracker(
       names,
       mode === "azimuth" ? (measured, setpoint) => halfTurnError(measured - setpoint) : (measured, setpoint) => measured - setpoint,
@@ -325,20 +326,33 @@ function SetpointTrace({ mode }: { mode: TuneMode }) {
     const measuredTopics = new Map(
       names.map((m) => [mode === "azimuth" ? t.azimuth.measured(m) : t.drive.measured(m), m] as const),
     )
+    const serverSeconds = () => {
+      const us = live.nt.getServerTimeUs()
+      return us === null ? null : us / 1e6
+    }
     const readSetpoint = (at: number) => {
       const sp = live.nt.get<number>(setpointTopic)
       if (typeof sp === "number") tracker.setpointAt(sp, at)
     }
-    const stopListening = live.nt.onSample((topic, _timestampUs, value) => {
+    const stopListening = live.nt.onSample((topic, timestampUs, value) => {
       const module = measuredTopics.get(topic)
       if (!module || typeof value !== "number") return
-      const at = performance.now() / 1000
-      readSetpoint(at)
-      tracker.measurementAt(module, mode === "azimuth" ? value * 360 : value, at)
+      const now = serverSeconds()
+      if (now !== null) readSetpoint(now)
+      tracker.measurementAt(module, mode === "azimuth" ? value * 360 : value, timestampUs / 1e6)
     })
     const id = setInterval(() => {
       const now = (performance.now() - start) / 1000
-      readSetpoint(performance.now() / 1000)
+      const at = serverSeconds()
+      if (at !== null) {
+        readSetpoint(at)
+        // NetworkTables only sends a value when it changes, so a module holding perfectly still sends nothing. Check
+        // each module's latest value now too, so holding still counts as staying settled.
+        for (const [topic, module] of measuredTopics) {
+          const v = live.nt.get<number>(topic)
+          if (typeof v === "number") tracker.measurementAt(module, mode === "azimuth" ? v * 360 : v, at)
+        }
+      }
       const sp = live.nt.get<number>(setpointTopic)
       const sample: Sample = { t: now, setpoint: sp === undefined ? null : sp }
       for (const m of names) {
