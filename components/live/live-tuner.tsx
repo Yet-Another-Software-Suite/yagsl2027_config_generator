@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils"
 import { GAIN_KEYS, swerveTopics, useLive, useModuleNames, useNtValue, type GainKey } from "@/components/live/live-context"
 import { LiveAutoGains } from "@/components/live/live-auto"
 import { sysIdTrace } from "@/lib/sysid-trace"
+import { SETTLED_FRACTION, SETTLED_HOLD_SECONDS, SettlingTracker, type SettlingResult } from "@/lib/settling"
 
 export type TuneMode = "azimuth" | "drive"
 
@@ -259,17 +260,44 @@ function SetpointTrace({ mode }: { mode: TuneMode }) {
   const modules = useModuleNames()
   const moduleKey = modules.join("|")
   const [data, setData] = useState<Sample[]>([])
+  const [settling, setSettling] = useState<{ current: SettlingResult | null; previous: SettlingResult | null }>({
+    current: null,
+    previous: null,
+  })
 
   useEffect(() => {
     const t = swerveTopics(live.driveName)
     const names = moduleKey ? moduleKey.split("|") : []
     const buffer: Sample[] = []
     setData([])
+    setSettling({ current: null, previous: null })
     const start = performance.now()
     let tick = 0
+    const setpointTopic = mode === "azimuth" ? t.azimuth.angle : t.drive.velocity
+    // Timed from each measurement as it arrives, about every robot loop, rather than from the graph's samples.
+    const tracker = new SettlingTracker(
+      names,
+      mode === "azimuth" ? (measured, setpoint) => halfTurnError(measured - setpoint) : (measured, setpoint) => measured - setpoint,
+      mode === "azimuth" ? MINIMUM_BAND.azimuth : MINIMUM_BAND.drive,
+    )
+    const measuredTopics = new Map(
+      names.map((m) => [mode === "azimuth" ? t.azimuth.measured(m) : t.drive.measured(m), m] as const),
+    )
+    const readSetpoint = (at: number) => {
+      const sp = live.nt.get<number>(setpointTopic)
+      if (typeof sp === "number") tracker.setpointAt(sp, at)
+    }
+    const stopListening = live.nt.onSample((topic, _timestampUs, value) => {
+      const module = measuredTopics.get(topic)
+      if (!module || typeof value !== "number") return
+      const at = performance.now() / 1000
+      readSetpoint(at)
+      tracker.measurementAt(module, mode === "azimuth" ? value * 360 : value, at)
+    })
     const id = setInterval(() => {
       const now = (performance.now() - start) / 1000
-      const sp = live.nt.get<number>(mode === "azimuth" ? t.azimuth.angle : t.drive.velocity)
+      readSetpoint(performance.now() / 1000)
+      const sp = live.nt.get<number>(setpointTopic)
       const sample: Sample = { t: now, setpoint: sp === undefined ? null : sp }
       for (const m of names) {
         const v = live.nt.get<number>(mode === "azimuth" ? t.azimuth.measured(m) : t.drive.measured(m))
@@ -281,9 +309,13 @@ function SetpointTrace({ mode }: { mode: TuneMode }) {
       if (++tick % 2 === 0) {
         const shown = mode === "azimuth" ? nearestHalfTurn(buffer, names) : buffer
         setData(shown.map((s) => ({ ...s, t: s.t - now })))
+        setSettling({ current: tracker.current(), previous: tracker.previous() })
       }
     }, SAMPLE_MS)
-    return () => clearInterval(id)
+    return () => {
+      clearInterval(id)
+      stopListening()
+    }
   }, [live.nt, live.driveName, mode, moduleKey])
 
   const unit = mode === "azimuth" ? "°" : " m/s"
@@ -355,7 +387,99 @@ function SetpointTrace({ mode }: { mode: TuneMode }) {
         </ResponsiveContainer>
       </div>
       <LatestReadings sample={data[data.length - 1]} modules={modules} format={fmt} />
+      <SettlingTime mode={mode} modules={modules} current={settling.current} previous={settling.previous} />
     </figure>
+  )
+}
+
+/** The smallest settling band, so a small step isn't held to a band tighter than the sensor's noise. */
+const MINIMUM_BAND = { azimuth: 0.5, drive: 0.02 }
+
+/** How far a module angle is from the setpoint, in degrees, to the nearest way of pointing along it. */
+function halfTurnError(degrees: number) {
+  return ((((degrees % 180) + 270) % 180) + 180) % 180 - 90
+}
+
+/** How long the modules took to settle after the last setpoint change. */
+function SettlingTime({
+  mode,
+  modules,
+  current,
+  previous,
+}: {
+  mode: TuneMode
+  modules: string[]
+  current: SettlingResult | null
+  previous: SettlingResult | null
+}) {
+  if (!current) {
+    return (
+      <p className="text-xs text-muted-foreground" data-live={`${mode}-settling`}>
+        Change the setpoint to see how long the modules take to settle.
+      </p>
+    )
+  }
+  const unit = mode === "azimuth" ? "°" : " m/s"
+  const value = (v: number) => `${Number(v.toFixed(mode === "azimuth" ? 1 : 2))}${unit}`
+  const describe = (r: SettlingResult) => {
+    const times = modules.map((m) => [m, r.modules[m]] as const)
+    const settled = times.filter((x): x is readonly [string, number] => x[1] !== null)
+    const slowest = settled.reduce<readonly [string, number] | null>((a, b) => (a === null || b[1] > a[1] ? b : a), null)
+    return { times, settled, slowest }
+  }
+  const step = (r: SettlingResult) => `${value(r.from)} to ${value(r.to)}`
+  const minimumBand = mode === "azimuth" ? MINIMUM_BAND.azimuth : MINIMUM_BAND.drive
+  // Name the slowest module only when it settled clearly after every other one.
+  const settledApart = (r: SettlingResult) => {
+    const s = Object.values(r.modules)
+      .filter((x): x is number => x !== null)
+      .sort((a, b) => b - a)
+    return s.length > 1 && s[0] - s[1] >= 0.01
+  }
+  const { times, slowest } = describe(current)
+  const shown = current.done || !previous ? null : describe(previous)
+
+  return (
+    <div className="space-y-1 text-xs" data-live={`${mode}-settling`}>
+      {current.done && slowest ? (
+        <p className="text-foreground">
+          <span className="font-medium">Settled in {slowest[1].toFixed(2)} s</span> after the step from {step(current)}
+          {settledApart(current) ? `, the slowest module being ${slowest[0]}` : ""}.
+        </p>
+      ) : (
+        <p className="text-muted-foreground">Timing how long the modules take to settle after the step from {step(current)}...</p>
+      )}
+      <dl className="flex flex-wrap gap-x-4 gap-y-1">
+        {times.map(([m, s]) => (
+          <div key={m} className="flex items-center gap-1.5">
+            <dt className="text-muted-foreground">{m}</dt>
+            <dd className="font-mono tabular-nums text-foreground">
+              {s !== null
+                ? `${s.toFixed(2)} s`
+                : current.errors[m] === null
+                  ? "settling"
+                  : `settling, ${value(Math.abs(current.errors[m] as number))} off`}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      {shown && previous && shown.slowest && previous.done && (
+        <p className="text-muted-foreground">
+          The step before, from {step(previous)}, settled in {shown.slowest[1].toFixed(2)} s.
+        </p>
+      )}
+      {!current.done && previous && previous.interruptedAfter !== null && (
+        <p className="text-amber-700 dark:text-amber-400">
+          After the step before, from {step(previous)}, not every module settled in the{" "}
+          {previous.interruptedAfter.toFixed(2)} s before the setpoint changed again.
+        </p>
+      )}
+      <p className="text-muted-foreground">
+        Settled means within {Math.round(SETTLED_FRACTION * 100)}% of the step, or {value(minimumBand)} if that is
+        larger ({value(current.band)} here), and staying there for {SETTLED_HOLD_SECONDS} s, timed from when the setpoint
+        changed.
+      </p>
+    </div>
   )
 }
 
