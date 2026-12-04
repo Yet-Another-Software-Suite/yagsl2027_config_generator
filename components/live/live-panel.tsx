@@ -18,9 +18,9 @@ const MODES: { mode: TuneMode; label: string }[] = [
 
 const HOW_TO: Record<TuneMode, string> = {
   azimuth:
-    "Switch the angle between 0 and 15 degrees and watch every module follow it. Raise p until it rings, back it off, then add a little d. Or press Auto.",
+    "Switch the angle between 0 and 15 degrees and watch every module follow it. Raise p until the wheels overshoot and swing back, then add d until the overshoot is gone. Or press Auto.",
   drive:
-    "Set a target speed with the feedback at 0, raise feedforward/v until the speed settles on it, then add feedback/p until it gets there quickly and holds. Or press Auto.",
+    "Set a target speed and raise feedback/p until it gets there quickly and holds. For a closer fit, zero the feedback, raise feedforward/v until the speed settles on it, then add p back. Or press Auto.",
 }
 
 /** Shown in place of the live tuning while Live mode is off: one click to tune from the page instead. */
