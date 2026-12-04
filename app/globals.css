@@ -317,3 +317,18 @@
   --live-series-3: #199e70;
   --live-series-4: #c98500;
 }
+
+/* A tab that a change on another tab just changed: a dot that fades after a moment. */
+@keyframes tab-changed-dot {
+  0%,
+  60% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.tab-changed-dot {
+  animation: tab-changed-dot 3s ease-out forwards;
+}

@@ -2,21 +2,24 @@
 
 import type React from "react"
 
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
 import Image from "next/image"
 import { Card } from "@/components/ui/card"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Button } from "@/components/ui/button"
-import { Upload, Download, ChevronLeft, ChevronRight, BookOpen, MessageCircle } from "lucide-react"
+import { Upload, Download, ChevronLeft, ChevronRight, BookOpen, MessageCircle, Check } from "lucide-react"
+import FileSaver from "file-saver"
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { GyroConfig } from "@/components/gyro-config"
 import { ModuleConfig } from "@/components/module-config"
 import { PhysicalProperties } from "@/components/physical-properties"
 import { Separator } from "@/components/ui/separator"
 import { DriveAdvancedSection } from "@/components/drive-advanced"
 import { PIDFProperties } from "@/components/pidf-properties"
-import { generateZip, uploadZip } from "@/lib/zip-utils"
+import { CONFIG_FILES, CONFIG_ZIP_NAME, buildZip, uploadZip } from "@/lib/zip-utils"
+import { TABS, type Tab, changedTabs } from "@/lib/tab-changes"
 import { moduleEncoderError } from "@/lib/config-options"
 import { useToast } from "@/hooks/use-toast"
 import { ThemeToggle } from "@/components/theme-toggle"
@@ -29,6 +32,16 @@ import { withMotorDefaults } from "@/lib/default-gains"
 import { type ModuleInversion, findModuleType, moduleInversion } from "@/lib/module-presets"
 
 const MODULE_NAMES = { frontleft: "Front Left", frontright: "Front Right", backleft: "Back Left", backright: "Back Right" }
+
+const TAB_NAMES: Record<Tab, string> = { properties: "Properties", gyro: "Gyro", ...MODULE_NAMES, pidf: "PID/FF" }
+
+/** How long Download Config takes to list the files it packs, so each one can be read. */
+const PACKING_MS = 800
+
+/** How long "Saved" shows before the Quick Start Guide opens. */
+const SAVED_MS = 900
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /** Every module with the picked module type and configuration's inversions; unchanged when nothing was picked. */
 function withInversion(modules: ConfigData["modules"], picked: ModuleInversion | undefined): ConfigData["modules"] {
@@ -149,21 +162,57 @@ export default function Home() {
     setConfig({ ...config, modules, pidfproperties })
   }
 
+  // Tabs that a change made somewhere else just changed, such as the module tabs when picking a module type sets their
+  // inversions, or PID/FF when most modules switch motors. They get a dot for a moment, so the change isn't missed.
+  const [marked, setMarked] = useState<{ tabs: Tab[]; id: number }>({ tabs: [], id: 0 })
+  const previousConfig = useRef(config)
+  // An uploaded config marks every tab it changed, including the one that's open.
+  const uploaded = useRef(false)
+  useEffect(() => {
+    const changed = changedTabs(previousConfig.current, config).filter((tab) => uploaded.current || tab !== activeTab)
+    previousConfig.current = config
+    uploaded.current = false
+    if (changed.length > 0) setMarked((m) => ({ tabs: changed, id: m.id + 1 }))
+    // Only a config change marks tabs; switching tabs doesn't.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [config])
+  // Clear the marks once their dots have faded (3 s in globals.css).
+  useEffect(() => {
+    if (marked.tabs.length === 0) return
+    const timer = setTimeout(() => setMarked((m) => ({ ...m, tabs: [] })), 3000)
+    return () => clearTimeout(timer)
+  }, [marked])
+
+  // Download Config ticks off each file it packs: how many are packed, or null when not downloading.
+  const [packed, setPacked] = useState<number | null>(null)
+  const [saved, setSaved] = useState(false)
+
+  // The tab panel's top, to bring a new tab into view when Back or Next is pressed at the bottom of a long one.
+  const tabsTop = useRef<HTMLDivElement>(null)
+  const showTab = (tab: string) => {
+    setActiveTab(tab)
+    const top = tabsTop.current
+    if (top && top.getBoundingClientRect().top < 0) {
+      const smooth = !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      top.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "start" })
+    }
+  }
+
   // Physical properties first, since picking a module type fills in the modules' inversions; PID/FF last.
-  const tabs = ["properties", "gyro", "frontleft", "frontright", "backleft", "backright", "pidf"]
+  const tabs: readonly string[] = TABS
   const currentTabIndex = tabs.indexOf(activeTab)
   const isFirstTab = currentTabIndex === 0
   const isLastTab = currentTabIndex === tabs.length - 1
 
   const handleNext = () => {
     if (!isLastTab) {
-      setActiveTab(tabs[currentTabIndex + 1])
+      showTab(tabs[currentTabIndex + 1])
     }
   }
 
   const handleBack = () => {
     if (!isFirstTab) {
-      setActiveTab(tabs[currentTabIndex - 1])
+      showTab(tabs[currentTabIndex - 1])
     }
   }
 
@@ -183,9 +232,20 @@ export default function Home() {
       return
     }
     try {
-      await generateZip(config)
+      const blob = buildZip(config)
+      // Tick off each file while the zip builds, so it's clear what goes into deploy/swerve.
+      setSaved(false)
+      setPacked(0)
+      for (let i = 1; i <= CONFIG_FILES.length; i++) {
+        await wait(PACKING_MS / CONFIG_FILES.length)
+        setPacked(i)
+      }
+      FileSaver.saveAs(await blob, CONFIG_ZIP_NAME)
+      setSaved(true)
+      await wait(SAVED_MS)
       router.push("/guide")
     } catch (error) {
+      setPacked(null)
       toast({
         title: "Error",
         description: error instanceof Error ? error.message : "Failed to generate zip",
@@ -200,10 +260,15 @@ export default function Home() {
 
     try {
       const loadedConfig = await uploadZip(file)
+      const changed = changedTabs(config, loadedConfig)
+      uploaded.current = true
       setConfig(loadedConfig)
       toast({
-        title: "Success",
-        description: "Configuration loaded successfully",
+        title: `Loaded ${file.name}`,
+        description:
+          changed.length > 0
+            ? `It changed ${changed.map((tab) => TAB_NAMES[tab]).join(", ")}. Those tabs are marked.`
+            : "It matches what you had, so nothing changed.",
       })
     } catch (error) {
       toast({
@@ -275,29 +340,31 @@ export default function Home() {
       <main className="container mx-auto px-4 py-4 md:py-8 print:max-w-none print:p-0">
         <Card className="p-4 md:p-6 no-print">
           <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-            <div className="mb-6 -mx-4 px-4 overflow-x-auto">
+            <div ref={tabsTop} className="mb-6 -mx-4 px-4 overflow-x-auto scroll-mt-4">
               <TabsList className="inline-flex w-auto min-w-full">
-                <TabsTrigger value="properties" className="whitespace-nowrap">
-                  Properties
-                </TabsTrigger>
-                <TabsTrigger value="gyro" className="whitespace-nowrap">
-                  Gyro
-                </TabsTrigger>
-                <TabsTrigger value="frontleft" className="whitespace-nowrap">
-                  Front Left
-                </TabsTrigger>
-                <TabsTrigger value="frontright" className="whitespace-nowrap">
-                  Front Right
-                </TabsTrigger>
-                <TabsTrigger value="backleft" className="whitespace-nowrap">
-                  Back Left
-                </TabsTrigger>
-                <TabsTrigger value="backright" className="whitespace-nowrap">
-                  Back Right
-                </TabsTrigger>
-                <TabsTrigger value="pidf" className="whitespace-nowrap">
-                  PID/FF
-                </TabsTrigger>
+                {TABS.map((tab) => {
+                  const encoderError =
+                    tab in MODULE_NAMES ? moduleEncoderError(config.modules[tab as keyof typeof MODULE_NAMES]) : null
+                  const isMarked = marked.tabs.includes(tab)
+                  return (
+                    <TabsTrigger key={tab} value={tab} className="relative whitespace-nowrap" title={encoderError ?? undefined}>
+                      {TAB_NAMES[tab]}
+                      {encoderError ? (
+                        <>
+                          <span aria-hidden className="absolute right-1 top-1 h-2 w-2 rounded-full bg-destructive" />
+                          <span className="sr-only">(needs a fix)</span>
+                        </>
+                      ) : (
+                        isMarked && (
+                          <>
+                            <span key={marked.id} aria-hidden className="tab-changed-dot absolute right-1 top-1 h-2 w-2 rounded-full bg-primary" />
+                            <span className="sr-only">(just changed)</span>
+                          </>
+                        )
+                      )}
+                    </TabsTrigger>
+                  )
+                })}
               </TabsList>
             </div>
 
@@ -389,6 +456,23 @@ export default function Home() {
             </div>
           </Tabs>
         </Card>
+
+        <Dialog open={packed !== null}>
+          <DialogContent showCloseButton={false} onEscapeKeyDown={(e) => e.preventDefault()} onPointerDownOutside={(e) => e.preventDefault()}>
+            <DialogTitle>{saved ? `Saved ${CONFIG_ZIP_NAME}` : "Packing your config"}</DialogTitle>
+            <DialogDescription>
+              {saved ? "Opening the Quick Start Guide, which shows where to unzip it." : "These files go in src/main/deploy/swerve."}
+            </DialogDescription>
+            <ul className="space-y-1 font-mono text-sm" aria-live="polite">
+              {CONFIG_FILES.map((name, i) => (
+                <li key={name} className={packed !== null && i < packed ? "text-foreground" : "text-muted-foreground"}>
+                  <Check className={`mr-2 inline h-4 w-4 text-primary ${packed !== null && i < packed ? "" : "invisible"}`} />
+                  {name}
+                </li>
+              ))}
+            </ul>
+          </DialogContent>
+        </Dialog>
 
         <div className="hidden print:block">
           <ConfigPrintView config={config} />

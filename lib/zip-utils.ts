@@ -35,7 +35,28 @@ function cleanModuleForExport(module: ModuleConfigData): any {
   return module
 }
 
+/** The name Download Config saves the zip under. */
+export const CONFIG_ZIP_NAME = "swerve-config.zip"
+
+/** The files in a config zip, in the order the download lists them. */
+export const CONFIG_FILES = [
+  "swervedrive.json",
+  "modules/frontleft.json",
+  "modules/frontright.json",
+  "modules/backleft.json",
+  "modules/backright.json",
+  "modules/physicalproperties.json",
+  "modules/pidfproperties.json",
+  "modules/pidfproperties_sim.json",
+]
+
+/** Builds the config zip and saves it. */
 export async function generateZip(config: ConfigData) {
+  FileSaver.saveAs(await buildZip(config), CONFIG_ZIP_NAME)
+}
+
+/** Builds the config zip, without saving it. */
+export async function buildZip(config: ConfigData): Promise<Blob> {
   const encoderErrors = moduleEncoderErrors(config.modules)
   if (encoderErrors.length > 0) {
     throw new Error(encoderErrors.join(" "))
@@ -88,9 +109,7 @@ export async function generateZip(config: ConfigData) {
   // Simulated robots use a separate PIDF file; clone the real one as a starting point
   modulesFolder.file("pidfproperties_sim.json", JSON.stringify(pidfpropertiesWithSchema, null, 2))
 
-  // Generate and download zip
-  const blob = await zip.generateAsync({ type: "blob" })
-  FileSaver.saveAs(blob, "swerve-config.zip")
+  return zip.generateAsync({ type: "blob" })
 }
 
 export async function uploadZip(file: File): Promise<ConfigData> {
