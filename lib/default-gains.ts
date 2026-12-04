@@ -4,7 +4,7 @@ type PID = { p: number; i: number; d: number }
 
 // Starting PID gains for every motor type in MOTOR_TYPES, checked in YAGSL's simulation on 5.36:1 and 6.75:1 drive
 // gearing and 12.8:1, 18.75:1 and 21.43:1 azimuth gearing (SimGainsTest in the YAGSL repository keeps a copy of these
-// numbers). They are PID only: the feedforward (s, v, a) is left for the user to tune, and with drive v at 0 YAGSL
+// numbers). They are P and D only, with i left at 0: the feedforward (s, v, a) is left for the user to tune, and with drive v at 0 YAGSL
 // derives the drive's kV from the motor's free speed and the gearing. TalonFX and TalonFXS were checked in real time
 // with a 1 ms simulation period, as Phoenix simulates them on its own thread.
 //
