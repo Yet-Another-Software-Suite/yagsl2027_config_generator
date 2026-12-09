@@ -545,9 +545,10 @@ function CrashHelp({
         error, which names the device. Most often it&apos;s one of these:
       </p>
       <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
-        <li>A CAN ID that isn&apos;t the device&apos;s, or two devices sharing one</li>
-        <li>The wrong CAN bus, such as a CANivore name that doesn&apos;t match</li>
-        <li>The wrong motor controller or absolute encoder type</li>
+        <li>You may have configured a CAN ID that belongs to a different motor controller, absolute encoder or gyroscope.</li>
+        <li>You may have configured a CAN ID that no motor controller, absolute encoder or gyroscope on the robot has.</li>
+        <li>Your motor controller, absolute encoder or gyroscope may be on a different CAN bus than the one you configured.</li>
+        <li>You may have configured the wrong motor controller, absolute encoder or gyroscope type.</li>
       </ul>
       {!neverConnected || connected ? null : (
         <p className="text-xs text-muted-foreground">If the Driver Station shows no robot code at all, check the deploy finished.</p>
