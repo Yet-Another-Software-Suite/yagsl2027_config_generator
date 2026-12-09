@@ -26,3 +26,23 @@ export const selectAllOnFocus = {
     delete e.currentTarget.dataset.selectAllPending
   },
 }
+
+/**
+ * A CAN ID field: whole numbers from 0 to 62, so "-", "+", "." and "e" can't be typed.
+ */
+export const canIdInput = {
+  type: "number",
+  min: 0,
+  max: 62,
+  step: 1,
+  inputMode: "numeric",
+  onKeyDown: (e: KeyboardEvent<HTMLInputElement>) => {
+    if (["-", "+", ".", ",", "e", "E"].includes(e.key)) e.preventDefault()
+  },
+} as const
+
+/** A CAN ID from a field's text, keeping only its digits (as from a paste); empty is not set yet (NaN). */
+export const parseCanId = (text: string) => {
+  const digits = text.replace(/\D/g, "")
+  return digits === "" ? Number.NaN : Number(digits)
+}

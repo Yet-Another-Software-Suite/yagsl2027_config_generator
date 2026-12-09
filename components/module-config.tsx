@@ -25,7 +25,7 @@ import {
   absoluteEncoderGearRatioError,
   hasDataPort,
 } from "@/lib/config-options"
-import { selectAllOnFocus } from "@/lib/select-on-focus"
+import { canIdInput, parseCanId, selectAllOnFocus } from "@/lib/select-on-focus"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { ChevronRight } from "lucide-react"
 import { type Gearing, GearingInputs, ModulePresetSelects, useModulePreset } from "@/components/gearing-fields"
@@ -40,6 +40,35 @@ interface ModuleConfigProps {
    * Only the fields every module needs, without the title: the inversions move into Advanced. Guided Setup uses it, since the module type sets the inversions and the checks find the offsets.
    */
   compact?: boolean
+}
+
+/**
+ * A location field whose sign is fixed by the module's corner, shown in front of it: type only the distance. A back
+ * module's front is negative, a right module's left is negative.
+ */
+function SignedNumberInput({
+  sign,
+  value,
+  onValueChange,
+  ...props
+}: { sign: 1 | -1; value: number; onValueChange: (value: number) => void; "aria-label": string }) {
+  return (
+    <div className="relative">
+      <span
+        aria-hidden
+        className="pointer-events-none absolute inset-y-0 left-0 flex w-8 items-center justify-center border-r border-input font-mono text-sm text-muted-foreground"
+      >
+        {sign > 0 ? "+" : "−"}
+      </span>
+      <NumberInput
+        {...props}
+        min={0}
+        className="pl-10"
+        value={Number.isFinite(value) ? Math.abs(value) : value}
+        onValueChange={(v) => onValueChange(sign * Math.abs(v))}
+      />
+    </div>
+  )
 }
 
 export function ModuleConfig({ moduleName, config, sharedGearing, onChange, compact = false }: ModuleConfigProps) {
@@ -69,13 +98,13 @@ export function ModuleConfig({ moduleName, config, sharedGearing, onChange, comp
           <div className="space-y-2">
             <Label>CAN ID</Label>
             <Input
-              type="number"
+              {...canIdInput}
               {...selectAllOnFocus}
               value={Number.isFinite(config.drive.id) ? config.drive.id : ""}
               onChange={(e) =>
                 onChange({
                   ...config,
-                  drive: { ...config.drive, id: e.target.value === "" ? Number.NaN : Number(e.target.value) },
+                  drive: { ...config.drive, id: parseCanId(e.target.value) },
                 })
               }
             />
@@ -106,13 +135,13 @@ export function ModuleConfig({ moduleName, config, sharedGearing, onChange, comp
           <div className="space-y-2">
             <Label>CAN ID</Label>
             <Input
-              type="number"
+              {...canIdInput}
               {...selectAllOnFocus}
               value={Number.isFinite(config.angle.id) ? config.angle.id : ""}
               onChange={(e) =>
                 onChange({
                   ...config,
-                  angle: { ...config.angle, id: e.target.value === "" ? Number.NaN : Number(e.target.value) },
+                  angle: { ...config.angle, id: parseCanId(e.target.value) },
                 })
               }
             />
@@ -184,7 +213,7 @@ export function ModuleConfig({ moduleName, config, sharedGearing, onChange, comp
             <div className="space-y-2">
               <Label>CAN ID</Label>
               <Input
-                type="number"
+                {...canIdInput}
                 {...selectAllOnFocus}
                 value={Number.isFinite(config.absoluteEncoder.id) ? config.absoluteEncoder.id : ""}
                 onChange={(e) =>
@@ -192,7 +221,7 @@ export function ModuleConfig({ moduleName, config, sharedGearing, onChange, comp
                     ...config,
                     absoluteEncoder: {
                       ...config.absoluteEncoder,
-                      id: e.target.value === "" ? Number.NaN : Number(e.target.value),
+                      id: parseCanId(e.target.value),
                     },
                   })
                 }
@@ -316,18 +345,36 @@ export function ModuleConfig({ moduleName, config, sharedGearing, onChange, comp
         <div className="grid gap-4 md:grid-cols-2">
           <div className="space-y-2">
             <Label>Front</Label>
-            <NumberInput
-              value={config.location.front}
-              onValueChange={(front) => onChange({ ...config, location: { ...config.location, front } })}
-            />
+            {compact ? (
+              <SignedNumberInput
+                sign={moduleName.startsWith("Front") ? 1 : -1}
+                aria-label={`${moduleName} front`}
+                value={config.location.front}
+                onValueChange={(front) => onChange({ ...config, location: { ...config.location, front } })}
+              />
+            ) : (
+              <NumberInput
+                value={config.location.front}
+                onValueChange={(front) => onChange({ ...config, location: { ...config.location, front } })}
+              />
+            )}
           </div>
 
           <div className="space-y-2">
             <Label>Left</Label>
-            <NumberInput
-              value={config.location.left}
-              onValueChange={(left) => onChange({ ...config, location: { ...config.location, left } })}
-            />
+            {compact ? (
+              <SignedNumberInput
+                sign={moduleName.endsWith("Left") ? 1 : -1}
+                aria-label={`${moduleName} left`}
+                value={config.location.left}
+                onValueChange={(left) => onChange({ ...config, location: { ...config.location, left } })}
+              />
+            ) : (
+              <NumberInput
+                value={config.location.left}
+                onValueChange={(left) => onChange({ ...config, location: { ...config.location, left } })}
+              />
+            )}
           </div>
         </div>
       </div>

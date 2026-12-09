@@ -16,7 +16,7 @@ import {
   gyroName,
   gyrosFor,
 } from "@/lib/config-options"
-import { selectAllOnFocus } from "@/lib/select-on-focus"
+import { canIdInput, parseCanId, selectAllOnFocus } from "@/lib/select-on-focus"
 
 interface GyroConfigProps {
   config: SwervedriveConfig
@@ -107,13 +107,13 @@ export function GyroConfig({ config, onChange }: GyroConfigProps) {
                 <Label htmlFor="gyro-id">CAN ID</Label>
                 <Input
                   id="gyro-id"
-                  type="number"
+                  {...canIdInput}
                   {...selectAllOnFocus}
                   value={Number.isFinite(config.gyro.id) ? config.gyro.id : ""}
                   onChange={(e) =>
                     onChange({
                       ...config,
-                      gyro: { ...config.gyro, id: e.target.value === "" ? Number.NaN : Number(e.target.value) },
+                      gyro: { ...config.gyro, id: parseCanId(e.target.value) },
                     })
                   }
                 />
