@@ -77,11 +77,11 @@ export function motorsFor(controller: string) {
 export const motorControllerName = (controller: string) => MOTOR_CONTROLLER_NAMES[controller] ?? controller
 export const motorName = (motor: string) => MOTOR_NAMES[motor] ?? motor
 
+// The CANcoder first, as the most common; the Spline Encoder last.
 export const ENCODER_TYPES = [
+  "cancoder_can",
   "revthroughbore_attached",
   "revthroughbore_dio",
-  "splineencoder_can",
-  "cancoder_can",
   "canandmag_attached",
   "canandmag_dio",
   "canandmag_can",
@@ -96,6 +96,7 @@ export const ENCODER_TYPES = [
   "analog5v_attached",
   "analog_attached",
   "dutycycle_attached",
+  "splineencoder_can",
 ]
 
 // An encoder type is "<encoder>_<connection>". The form picks the connection, then the encoder; both lists come from
@@ -107,9 +108,9 @@ export const ENCODER_CONNECTIONS = [
 ]
 
 const ENCODER_NAMES: Record<string, string> = {
+  cancoder: "CTRE CANcoder",
   revthroughbore: "REV Through Bore Encoder",
   splineencoder: "REV Spline Encoder",
-  cancoder: "CTRE CANcoder",
   canandmag: "Redux Canandmag",
   srxmag: "CTRE Mag Encoder (SRX Mag)",
   andymarkhexbore: "AndyMark Hex Bore Encoder",
