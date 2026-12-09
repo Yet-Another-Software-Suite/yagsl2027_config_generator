@@ -347,7 +347,7 @@ function Section({
   return (
     <Collapsible open={open || forceOpen} onOpenChange={setOpen}>
       <CollapsibleTrigger className="group mb-3 flex w-full items-center gap-2 text-left text-sm font-medium text-muted-foreground hover:text-foreground">
-        <ChevronRight className="h-4 w-4 shrink-0 transition-transform group-data-[state=open]:rotate-90" aria-hidden="true" />
+        <ChevronRight className="h-4 w-4 shrink-0 motion-safe:transition-transform group-data-[state=open]:rotate-90" aria-hidden="true" />
         {title}
         <span className="truncate font-normal group-data-[state=open]:hidden">{summary}</span>
       </CollapsibleTrigger>
@@ -390,7 +390,7 @@ function AdvancedSection({
     // Stays open while the gear ratio is invalid, so the error shows when the download is refused because of it.
     <Collapsible open={open || gearRatioError !== null} onOpenChange={setOpen}>
       <CollapsibleTrigger className="group flex w-full items-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground">
-        <ChevronRight className="h-4 w-4 transition-transform group-data-[state=open]:rotate-90" aria-hidden="true" />
+        <ChevronRight className="h-4 w-4 motion-safe:transition-transform group-data-[state=open]:rotate-90" aria-hidden="true" />
         Advanced
         {advancedNote && <span className="font-normal">({advancedNote})</span>}
       </CollapsibleTrigger>

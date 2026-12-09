@@ -1073,7 +1073,7 @@ function Wizard({
         </span>
       </div>
       <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-        <div className="h-full rounded-full bg-primary transition-all duration-500" style={{ width: `${(phase.done / phase.total) * 100}%` }} />
+        <div className="h-full rounded-full bg-primary motion-safe:transition-[width] motion-safe:duration-500 motion-safe:ease-out" style={{ width: `${(phase.done / phase.total) * 100}%` }} />
       </div>
     </div>
   )
@@ -1138,7 +1138,7 @@ function Wizard({
           <GyroConfig config={state.config.swervedrive} onChange={(updated) => setConfig({ ...state.config, swervedrive: updated })} />
           <Collapsible>
             <CollapsibleTrigger className="group flex w-full items-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground">
-              <ChevronRight className="h-4 w-4 transition-transform group-data-[state=open]:rotate-90" aria-hidden="true" />
+              <ChevronRight className="h-4 w-4 motion-safe:transition-transform group-data-[state=open]:rotate-90" aria-hidden="true" />
               Advanced
             </CollapsibleTrigger>
             <CollapsibleContent className="mt-4 space-y-6">
@@ -1177,7 +1177,7 @@ function Wizard({
             return (
               <li key={group} className="space-y-1">
                 <div className="h-1 overflow-hidden rounded-full bg-muted">
-                  <div className="h-full bg-primary transition-all" style={{ width: `${(done / stages.length) * 100}%` }} />
+                  <div className="h-full bg-primary motion-safe:transition-[width] motion-safe:duration-300 motion-safe:ease-out" style={{ width: `${(done / stages.length) * 100}%` }} />
                 </div>
                 <p className={cn("font-mono text-[11px] uppercase tracking-wider", group === stage.group ? "text-primary" : "text-muted-foreground")}>
                   {group}
@@ -1228,7 +1228,7 @@ function Wizard({
         <WidgetViewContext.Provider value={setView}>
           {/* On a wide screen, two panes the height of the window, each scrolling on its own. */}
           <div className="grid lg:h-[calc(100dvh-13rem)] lg:min-h-[560px] lg:grid-cols-2">
-            <aside className="flex justify-center p-4 md:p-6 lg:min-h-0 lg:items-start lg:overflow-y-auto lg:border-r lg:border-border">
+            <aside className="flex justify-center p-4 md:p-6 lg:min-h-0 lg:items-start lg:overflow-y-auto lg:overscroll-contain lg:border-r lg:border-border">
               {live_ ? (
                 <LiveSwerveWidget
                   config={deployed}
@@ -1247,7 +1247,7 @@ function Wizard({
             </aside>
             <div className="min-w-0 lg:flex lg:min-h-0 lg:flex-col">
               <div className="border-b border-border px-4 py-3 md:px-6">{phaseBar}</div>
-              <div className="p-4 md:p-6 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">{content}</div>
+              <div className="p-4 md:p-6 lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:overscroll-contain">{content}</div>
               <div className="border-t border-border bg-card px-4 py-3 md:px-6">{nav}</div>
             </div>
           </div>
