@@ -196,7 +196,7 @@ export default function Home() {
                     Need Help?
                   </a>
                 </Button>
-                <Button variant="outline" className="w-full sm:w-auto border-2 border-dotted bg-transparent" asChild>
+                <Button variant="outline" className="w-full sm:w-auto border-2 border-dotted border-primary/60 bg-primary/10 text-green-800 hover:bg-primary/20 hover:text-green-800 dark:text-primary dark:hover:text-primary dark:border-primary/60 dark:bg-primary/10 dark:hover:bg-primary/20" asChild>
                   <Link href="/beta">
                     <FlaskConical className="h-4 w-4" />
                     Try the beta
