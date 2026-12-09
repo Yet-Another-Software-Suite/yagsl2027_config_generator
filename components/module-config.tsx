@@ -37,7 +37,7 @@ interface ModuleConfigProps {
   sharedGearing: Gearing
   onChange: (config: ModuleConfigData) => void
   /**
-   * Only the fields every module needs, without the title: the offset and the inversions move into Advanced. Guided Setup uses it, since the module type sets the inversions and the checks find the offsets.
+   * Only the fields every module needs, without the title: the inversions move into Advanced. Guided Setup uses it, since the module type sets the inversions and the checks find the offsets.
    */
   compact?: boolean
 }
@@ -252,6 +252,22 @@ export function ModuleConfig({ moduleName, config, sharedGearing, onChange, comp
           </div>
         </div>
         )}
+        {compact && (
+          <div className="mt-4 grid gap-4 sm:grid-cols-2">
+            <div className="space-y-2">
+              <Label htmlFor={`${moduleName.toLowerCase().replace(/\s+/g, "-")}-offset`}>Offset (degrees)</Label>
+              <NumberInput
+                id={`${moduleName.toLowerCase().replace(/\s+/g, "-")}-offset`}
+                value={config.absoluteEncoderOffset}
+                onValueChange={(absoluteEncoderOffset) => onChange({ ...config, absoluteEncoderOffset })}
+              />
+            </div>
+            <p className="self-end pb-2 text-xs text-muted-foreground">
+              The absolute encoder&apos;s reading with the wheel facing forwards, bevel gear left. Guided Setup can
+              measure it once the robot is running.
+            </p>
+          </div>
+        )}
       </Section>
 
       <Separator />
@@ -375,7 +391,7 @@ function AdvancedSection({
   config: ModuleConfigData
   sharedGearing: Gearing
   onChange: (config: ModuleConfigData) => void
-  /** Also holds the offset and the inversions. */
+  /** Also holds the inversions. */
   compact: boolean
 }) {
   const idPrefix = moduleName.toLowerCase().replace(/\s+/g, "-")
@@ -401,16 +417,6 @@ function AdvancedSection({
       <CollapsibleContent className="mt-4 space-y-6">
         {compact && (
           <>
-            <div className="grid gap-4 md:grid-cols-2">
-              <div className="space-y-2">
-                <Label htmlFor={`${idPrefix}-offset`}>Absolute encoder offset (degrees)</Label>
-                <NumberInput
-                  id={`${idPrefix}-offset`}
-                  value={config.absoluteEncoderOffset}
-                  onValueChange={(absoluteEncoderOffset) => onChange({ ...config, absoluteEncoderOffset })}
-                />
-              </div>
-            </div>
             <div className="flex flex-wrap gap-6">
               {(
                 [

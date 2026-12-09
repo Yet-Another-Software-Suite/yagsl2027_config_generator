@@ -315,6 +315,19 @@ export class DemoNT extends LiveNT {
     return this.deployed !== null
   }
 
+  private crashed = false
+
+  /**
+   * Make the robot program crash at startup, as a config with a CAN ID, CAN bus or motor controller that doesn't match
+   * the robot makes YAGSL do: nothing connects and nothing is published.
+   */
+  setCrashed(crashed: boolean) {
+    this.crashed = crashed
+    if (crashed) this.demoValues.clear()
+    else this.publishAll()
+    this.demoNotify()
+  }
+
   /** Run the robot's loop. The page starts it when it shows the demo, and stops it when it leaves. */
   start() {
     if (!this.timer) this.timer = setInterval(() => this.step(), LOOP_S * 1000)
@@ -328,7 +341,7 @@ export class DemoNT extends LiveNT {
   // ---- LiveNT ----
 
   override getStatus(): ConnectionStatus {
-    return this.deployed ? "connected" : "connecting"
+    return this.deployed && !this.crashed ? "connected" : "connecting"
   }
   override getServerTimeUs(): number | null {
     return this.timeUs
@@ -371,7 +384,20 @@ export class DemoNT extends LiveNT {
   override set(topic: string, value: boolean | number | string) {
     if (!this.deployed) return false
     this.publish(topic, value)
+    const offset = topic.match(new RegExp(`^${TUNE}/modules/([a-z]+)/absoluteEncoderOffset$`))
+    if (offset && typeof value === "number" && (MODULE_KEYS as string[]).includes(offset[1])) {
+      this.setOffset(offset[1] as ModuleName, value)
+    }
     return true
+  }
+
+  /** A new absolute encoder offset, as YAMS applies one: the module is seeded from its absolute encoder again. */
+  private setOffset(name: ModuleName, degrees: number) {
+    this.deployed!.modules[name].absoluteEncoderOffset = degrees
+    const r = this.running[name]
+    r.motorZero = 0
+    r.motorZero = (this.encoderReading(name) - degrees) / 360 - this.motorPosition(name)
+    this.publishAll()
   }
 
   // ---- What the robot code reads, through the config ----
@@ -430,6 +456,10 @@ export class DemoNT extends LiveNT {
     this.demoValues.set(`${TUNE}/modules/drive/velocity`, 0)
     this.demoValues.set(`${TUNE}/modules/drive/inplace`, false)
     this.demoValues.set(`${TUNE}/autoalign/enabled`, false)
+    // Each module's absolute encoder offset, tunable as in YAMS: a new value applies at once.
+    for (const name of MODULE_KEYS) {
+      this.demoValues.set(`${TUNE}/modules/${name}/absoluteEncoderOffset`, config.modules[name].absoluteEncoderOffset)
+    }
     this.demoAnnounced.clear()
   }
 
@@ -447,7 +477,7 @@ export class DemoNT extends LiveNT {
   }
 
   private step() {
-    if (!this.deployed || !this.physical) return
+    if (!this.deployed || !this.physical || this.crashed) return
     this.timeUs += LOOP_S * 1e6
     // Hand motions.
     for (const motion of this.motions) {
@@ -517,7 +547,7 @@ export class DemoNT extends LiveNT {
   }
 
   private publishAll() {
-    if (!this.deployed || !this.physical) return
+    if (!this.deployed || !this.physical || this.crashed) return
     const order = this.deployed.swervedrive.modules.map((f) => f.replace(/\.json$/, "")) as ModuleName[]
     const states = new Uint8Array(16 * order.length)
     const statesView = new DataView(states.buffer)

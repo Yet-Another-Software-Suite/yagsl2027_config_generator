@@ -25,6 +25,7 @@ import {
   MessageCircle,
   OctagonX,
   Pause,
+  Pencil,
   Play,
   Power,
   RefreshCw,
@@ -38,6 +39,7 @@ import { Card } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Separator } from "@/components/ui/separator"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select"
 import {
   AlertDialog,
@@ -94,8 +96,7 @@ const STAGES = [
   { id: "rotate", group: "Check", title: "Turn each module" },
   { id: "wheels", group: "Check", title: "Roll each wheel" },
   { id: "gyro-check", group: "Check", title: "Rotate the robot" },
-  { id: "offsets", group: "Check", title: "Record offsets" },
-  { id: "offsets-deploy", group: "Check", title: "Deploy offsets" },
+  { id: "offsets", group: "Check", title: "Wheel offsets" },
   { id: "tune-azimuth", group: "Tune", title: "Tune the azimuth" },
   { id: "tune-drive", group: "Tune", title: "Tune the drive" },
   { id: "finish", group: "Tune", title: "Save and finish" },
@@ -153,6 +154,8 @@ interface BetaState {
   deployed: boolean
   /** The parts of the config marked done. */
   configDone: ConfigSection[]
+  /** Demo only: the next deploy crashes the robot program at startup. */
+  demoCrash?: boolean
   progress: Progress
 }
 
@@ -469,6 +472,78 @@ function SpinCheck({ answered, onAnswer }: { answered: boolean; onAnswer: (match
           Click the module that doesn't match to check its location, CAN IDs and inversions.
         </p>
       )}
+    </div>
+  )
+}
+
+/**
+ * After a deploy, the robot program crashing at startup: never connecting, connecting and dropping again and again (the
+ * program restarting), or connecting with no swerve drive. YAGSL stops the program when the config doesn't match the
+ * robot, which the checks before Create project can't see.
+ */
+function CrashHelp({
+  connected,
+  attempting,
+  drivePublished,
+  driveName,
+  onReview,
+}: {
+  connected: boolean
+  attempting: boolean
+  drivePublished: boolean
+  driveName: string
+  onReview: () => void
+}) {
+  const [now, setNow] = useState(() => Date.now())
+  const [startedAt] = useState(() => Date.now())
+  const [connectedAt, setConnectedAt] = useState<number | null>(null)
+  const [drops, setDrops] = useState(0)
+  const wasConnected = useRef(false)
+
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(id)
+  }, [])
+  useEffect(() => {
+    if (connected && !wasConnected.current) setConnectedAt(Date.now())
+    if (!connected && wasConnected.current) setDrops((d) => d + 1)
+    wasConnected.current = connected
+  }, [connected])
+
+  const restarting = drops >= 2
+  const neverConnected = attempting && !connected && drops === 0 && now - startedAt > 10_000
+  const noDrive = connected && !drivePublished && connectedAt !== null && now - connectedAt > 6_000
+  if (!restarting && !neverConnected && !noDrive) {
+    return connected && !drivePublished ? (
+      <p className="text-sm text-muted-foreground">Waiting for the swerve drive...</p>
+    ) : null
+  }
+  const what = restarting
+    ? "The robot program keeps restarting."
+    : neverConnected
+      ? "The robot program isn't answering. It may have crashed as it started."
+      : `The robot program is running, but there's no swerve drive at /Mechanisms/${driveName}.`
+  return (
+    <div className="space-y-3 rounded-md border border-destructive/40 bg-destructive/5 p-4">
+      <p className="flex items-start gap-2 text-sm font-semibold text-destructive">
+        <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" /> {what}
+      </p>
+      <p className="text-sm">
+        YAGSL stops the program when the config doesn't match the robot. The Driver Station&apos;s messages show the first
+        error, which names the device. Most often it&apos;s one of these:
+      </p>
+      <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
+        <li>A CAN ID that isn&apos;t the device&apos;s, or two devices sharing one</li>
+        <li>The wrong CAN bus, such as a CANivore name that doesn&apos;t match</li>
+        <li>The wrong motor controller or absolute encoder type</li>
+      </ul>
+      {!neverConnected || connected ? null : (
+        <p className="text-xs text-muted-foreground">If the Driver Station shows no robot code at all, check the deploy finished.</p>
+      )}
+      <Button size="sm" variant="outline" className="bg-transparent" onClick={onReview}>
+        <Pencil className="h-3.5 w-3.5" />
+        Review the config
+      </Button>
     </div>
   )
 }
@@ -793,6 +868,14 @@ function Wizard({
   const live = useLive()
   const connected = useConnected()
   const statesPublished = useNtHas(`/Mechanisms/${live.driveName}/states/current`)
+  // Each module's absoluteEncoderOffset tuning entry (YAMS at HIGH verbosity): offsets can be sent to the robot live.
+  const offsetTopic = (m: ModuleName) => `/Tuning/${live.driveName}/modules/${m}/absoluteEncoderOffset`
+  const liveOffsets = [
+    useNtHas(offsetTopic("frontleft")),
+    useNtHas(offsetTopic("frontright")),
+    useNtHas(offsetTopic("backleft")),
+    useNtHas(offsetTopic("backright")),
+  ].every(Boolean)
   const index = stageIndex(state.stage)
   const stage = STAGES[index]
   const top = useRef<HTMLDivElement>(null)
@@ -836,7 +919,10 @@ function Wizard({
   const deploy = (change: (s: BetaState) => BetaState = (s) => s) => {
     const builtFrom = state.demoBuiltFrom ?? state.config
     // Outside the state update: a new demo robot reports its random faults, which updates the state itself.
-    if (demo) demo.deploy(state.config, builtFrom)
+    if (demo) {
+      demo.deploy(state.config, builtFrom)
+      demo.setCrashed(state.demoCrash === true)
+    }
     update((s) =>
       change({
         ...s,
@@ -873,8 +959,8 @@ function Wizard({
     rotate: allPassed(p.rotate),
     wheels: allPassed(p.wheels),
     "gyro-check": p.gyro === "pass",
-    offsets: p.offsetsRecorded,
-    "offsets-deploy": changed.length === 0 && allPassed(p.aligned),
+    // Sent to the robot live, or, on a robot without the tuning entry, deployed in the config.
+    offsets: p.offsetsRecorded && allPassed(p.aligned) && (liveOffsets || changed.length === 0),
     "tune-azimuth": p.azimuthTuned,
     "tune-drive": p.driveTuned && p.spinMatches,
     finish: false,
@@ -1017,6 +1103,15 @@ function Wizard({
                 <li>Put the robot on blocks, every wheel off the floor.</li>
                 <li>Connect to the robot and run WPILib: Deploy Robot Code.</li>
               </Steps>
+              {demo && (
+                <label className="flex cursor-pointer items-center gap-2 text-sm">
+                  <Checkbox
+                    checked={state.demoCrash === true}
+                    onCheckedChange={(checked) => update((s) => ({ ...s, demoCrash: checked === true }))}
+                  />
+                  Demo: the robot program crashes at startup, as with a wrong CAN ID
+                </label>
+              )}
               <Button
                 variant="outline"
                 className="bg-transparent"
@@ -1038,15 +1133,26 @@ function Wizard({
         <div className="space-y-4">
           <StageHeading title="Connect">Keep the robot disabled for the checks.</StageHeading>
           {demo ? (
-            <p className="flex items-center gap-2 text-sm text-green-700 dark:text-green-400">
-              <CircleCheck className="h-4 w-4" /> Connected to the demo robot.
-            </p>
+            connected ? (
+              <p className="flex items-center gap-2 text-sm text-green-700 dark:text-green-400">
+                <CircleCheck className="h-4 w-4" /> Connected to the demo robot.
+              </p>
+            ) : (
+              <p className="flex items-center gap-2 text-sm text-muted-foreground">
+                <Loader2 className="h-4 w-4 motion-safe:animate-spin" /> Connecting to the demo robot...
+              </p>
+            )
           ) : (
             <LiveConnectionCard real />
           )}
-          {connected && !statesPublished && (
-            <p className="text-sm text-amber-700 dark:text-amber-400">Waiting for /Mechanisms/{live.driveName}/states/current.</p>
-          )}
+          <CrashHelp
+            key={state.deployCount}
+            connected={connected}
+            attempting={demo !== null || live.status !== "idle"}
+            drivePublished={statesPublished}
+            driveName={live.driveName}
+            onReview={() => goTo("physical")}
+          />
         </div>
       )
       break
@@ -1098,7 +1204,10 @@ function Wizard({
     case "offsets":
       body = (
         <div className="space-y-4">
-          <StageHeading title="Record offsets">Point every wheel forward, bevel gear on the left, then record.</StageHeading>
+          <StageHeading title="Wheel offsets">
+            Point every wheel forward, bevel gear on the left, then record.{" "}
+            {liveOffsets ? "The robot uses them right away." : "Then deploy them."}
+          </StageHeading>
           <div className="max-w-xs">
             <SwerveAlignAnimation />
           </div>
@@ -1107,7 +1216,9 @@ function Wizard({
             config={state.config}
             recorded={p.offsetsRecorded}
             demo={demo ?? undefined}
-            onRecord={(offsets) =>
+            onRecord={(offsets) => {
+              // Straight to the robot, when its modules have the tuning entry.
+              if (liveOffsets) for (const m of MODULE_KEYS) if (offsets[m] !== undefined) live.nt.set(offsetTopic(m), offsets[m]!)
               update((s) => ({
                 ...s,
                 config: {
@@ -1118,26 +1229,20 @@ function Wizard({
                 },
                 progress: { ...s.progress, offsetsRecorded: true, aligned: {} },
               }))
-            }
+            }}
           />
-        </div>
-      )
-      break
-    case "offsets-deploy":
-      body = (
-        <div className="space-y-4">
-          <StageHeading title="Deploy offsets">Deploy, then with the wheels still forward every module should read about 0°.</StageHeading>
-          {changed.length > 0 ? (
-            <RedeployPanel config={state.config} changed={changed} demo={demo} onDeployed={() => deploy((s) => ({ ...s, progress: { ...s.progress, aligned: {} } }))} />
-          ) : (
-            <AlignCheck
-              deployed={deployed}
-              results={p.aligned}
-              demo={demo ?? undefined}
-              onResult={(m) => progress((pr) => ({ ...pr, aligned: { ...pr.aligned, [m]: "pass" } }))}
-              onRecordAgain={() => goTo("offsets")}
-            />
-          )}
+          {p.offsetsRecorded &&
+            (!liveOffsets && changed.length > 0 ? (
+              <RedeployPanel config={state.config} changed={changed} demo={demo} onDeployed={() => deploy((s) => ({ ...s, progress: { ...s.progress, aligned: {} } }))} />
+            ) : (
+              <AlignCheck
+                deployed={deployed}
+                results={p.aligned}
+                demo={demo ?? undefined}
+                onResult={(m) => progress((pr) => ({ ...pr, aligned: { ...pr.aligned, [m]: "pass" } }))}
+                onRecordAgain={() => progress((pr) => ({ ...pr, offsetsRecorded: false, aligned: {} }))}
+              />
+            ))}
         </div>
       )
       break
@@ -1181,28 +1286,38 @@ function Wizard({
     case "finish":
       body = (
         <div className="space-y-4">
-          <StageHeading title="Save and finish">Deploy the config with your offsets and gains.</StageHeading>
-          {changed.length > 0 ? (
-            <RedeployPanel config={state.config} changed={changed} demo={demo} onDeployed={() => deploy()} />
-          ) : (
-            <div className="space-y-3 rounded-md border border-green-600/40 bg-green-600/5 p-4">
-              <p className="flex items-center gap-2 font-semibold text-green-700 dark:text-green-400">
-                <CircleCheck className="icon-semibold h-5 w-5" /> Verified and tuned.
+          <StageHeading title="Save and finish">Your config now has the measured offsets and the tuned PID gains. Take it with you.</StageHeading>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-3 rounded-md border border-border p-4">
+              <p className="text-sm font-semibold">Download the config</p>
+              <p className="text-sm text-muted-foreground">
+                Replace the files in <Code>{CONFIG_DIR}</Code> with these, then deploy.
               </p>
-              <div className="flex flex-wrap gap-2">
-                <Button asChild>
-                  <Link href="/guide#field">
-                    Verify on the field
-                    <ArrowRight className="h-4 w-4" />
-                  </Link>
-                </Button>
-                <Button variant="outline" className="bg-transparent" onClick={async () => FileSaver.saveAs(await buildZip(state.config), "swerve-config.zip")}>
-                  <Download className="h-4 w-4" />
-                  Download config
-                </Button>
-              </div>
+              <Button onClick={async () => FileSaver.saveAs(await buildZip(state.config), "swerve-config.zip")}>
+                <Download className="h-4 w-4" />
+                Download swerve-config.zip
+              </Button>
             </div>
+            <div className="space-y-3 rounded-md border border-border p-4">
+              <p className="text-sm font-semibold">Create a new project</p>
+              <p className="text-sm text-muted-foreground">The YAGSL example again, with this config and team {state.team}.</p>
+              <Button variant="outline" className="bg-transparent" onClick={downloadProject} disabled={building}>
+                {building ? <Loader2 className="h-4 w-4 motion-safe:animate-spin" /> : <Download className="h-4 w-4" />}
+                Create project
+              </Button>
+            </div>
+          </div>
+          {changed.length > 0 && (
+            <p className="text-sm text-muted-foreground">
+              Changed since your last deploy: <span className="font-mono text-xs">{changed.join(", ")}</span>
+            </p>
           )}
+          <Button variant="ghost" asChild>
+            <Link href="/guide#field">
+              Next: verify it on the field
+              <ArrowRight className="h-4 w-4" />
+            </Link>
+          </Button>
         </div>
       )
       break

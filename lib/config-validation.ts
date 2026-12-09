@@ -61,6 +61,8 @@ function moduleProblems(config: ConfigData, name: ModuleName): string[] {
     if (error) problems.push(error)
   }
 
+  if (!Number.isFinite(module.absoluteEncoderOffset)) problems.push("Enter the absolute encoder offset (0 until it's measured).")
+
   const { front, left } = module.location
   if (!Number.isFinite(front) || !Number.isFinite(left)) problems.push("Enter the module's location, front and left.")
   else {
