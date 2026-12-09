@@ -128,6 +128,8 @@ interface Progress {
   wheels: Partial<Record<ModuleName, CheckResult>>
   gyro?: CheckResult
   offsetsRecorded: boolean
+  /** What the recorded offsets depend on (offsetDependencies), so a deploy that leaves it alone keeps them. */
+  offsetsFor?: string
   aligned: Partial<Record<ModuleName, CheckResult>>
   azimuthTuned: boolean
   driveTuned: boolean
@@ -159,6 +161,26 @@ interface BetaState {
   /** Demo only: the next deploy crashes the robot program at startup. */
   demoCrash?: boolean
   progress: Progress
+}
+
+/**
+ * What the absolute encoder offsets depend on: each module's absolute encoder (which one, its inversion and gear
+ * ratio), where the module is, and the offsets themselves. A fix that changes none of it, such as a motor inversion or
+ * the gyro, keeps the recorded offsets.
+ */
+function offsetDependencies(config: ConfigData) {
+  return JSON.stringify(
+    MODULE_KEYS.map((m) => {
+      const mod = config.modules[m]
+      return [mod.absoluteEncoder, mod.absoluteEncoderInverted, mod.absoluteEncoderGearRatio ?? 1, mod.location, mod.absoluteEncoderOffset]
+    }),
+  )
+}
+
+/** Progress after a deploy: the checks start over, but offsets recorded for this config's encoders are kept. */
+function progressAfterDeploy(progress: Progress, config: ConfigData): Progress {
+  const keep = progress.offsetsRecorded && progress.offsetsFor === offsetDependencies(config)
+  return keep ? { ...EMPTY_PROGRESS, offsetsRecorded: true, offsetsFor: progress.offsetsFor, aligned: progress.aligned } : EMPTY_PROGRESS
 }
 
 const EMPTY_PROGRESS: Progress = {
@@ -1009,7 +1031,7 @@ function Wizard({
   /** A change saved from the widget's editor: back to Download and deploy, and the checks start over. */
   const applyEdit = (config: ConfigData) => {
     setEditing(null)
-    update((s) => ({ ...s, config, downloaded: false, progress: EMPTY_PROGRESS, stage: "project" }))
+    update((s) => ({ ...s, config, downloaded: false, progress: progressAfterDeploy(s.progress, config), stage: "project" }))
     window.scrollTo({ top: 0 })
   }
 
@@ -1189,7 +1211,7 @@ function Wizard({
                 variant="outline"
                 className="bg-transparent"
                 onClick={() => {
-                  deploy((s) => ({ ...s, progress: EMPTY_PROGRESS }))
+                  deploy((s) => ({ ...s, progress: progressAfterDeploy(s.progress, s.config) }))
                   next()
                 }}
               >
@@ -1292,16 +1314,15 @@ function Wizard({
             onRecord={(offsets) => {
               // Straight to the robot, when its modules have the tuning entry.
               if (liveOffsets) for (const m of MODULE_KEYS) if (offsets[m] !== undefined) live.nt.set(offsetTopic(m), offsets[m]!)
-              update((s) => ({
-                ...s,
-                config: {
+              update((s) => {
+                const config = {
                   ...s.config,
                   modules: Object.fromEntries(
                     MODULE_KEYS.map((m) => [m, { ...s.config.modules[m], absoluteEncoderOffset: offsets[m] ?? s.config.modules[m].absoluteEncoderOffset }]),
                   ) as ConfigData["modules"],
-                },
-                progress: { ...s.progress, offsetsRecorded: true, aligned: {} },
-              }))
+                }
+                return { ...s, config, progress: { ...s.progress, offsetsRecorded: true, offsetsFor: offsetDependencies(config), aligned: {} } }
+              })
             }}
           />
           {p.offsetsRecorded &&
