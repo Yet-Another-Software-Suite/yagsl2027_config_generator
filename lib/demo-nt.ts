@@ -341,7 +341,19 @@ export class DemoNT extends LiveNT {
   // ---- LiveNT ----
 
   override getStatus(): ConnectionStatus {
-    return this.deployed && !this.crashed ? "connected" : "connecting"
+    return this.deployed && !this.crashed && !this.restarting ? "connected" : "connecting"
+  }
+
+  private restarting = false
+
+  /** The robot program restarting after a deploy: the connection drops for a moment, then comes back. */
+  restartProgram(ms = 1500) {
+    this.restarting = true
+    this.demoNotify()
+    setTimeout(() => {
+      this.restarting = false
+      this.demoNotify()
+    }, ms)
   }
   override getServerTimeUs(): number | null {
     return this.timeUs

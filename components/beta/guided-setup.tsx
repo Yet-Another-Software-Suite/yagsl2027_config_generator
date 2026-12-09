@@ -134,6 +134,8 @@ interface Progress {
   azimuthTuned: boolean
   driveTuned: boolean
   spinMatches: boolean
+  /** The final config was deployed: the robot came back with the recorded offsets. */
+  finalDeployed?: boolean
 }
 
 interface BetaState {
@@ -541,6 +543,145 @@ function SpinStage({ demo, answered, onAnswer }: { demo: DemoNT | null; answered
           spin()
         }}
       />
+    </div>
+  )
+}
+
+/**
+ * The last deploy, checked: after "I've deployed it", wait for the robot program to restart (the connection drops and
+ * comes back), then compare each module's absoluteEncoderOffset tuning entry, which starts at the deployed offset, with
+ * the recorded one. Waiting for the restart matters: the offsets sent live already match before any deploy.
+ */
+function FinalDeployCheck({
+  config,
+  driveName,
+  demo,
+  confirmed,
+  onDeployed,
+  onConfirmed,
+}: {
+  config: ConfigData
+  driveName: string
+  demo: DemoNT | null
+  confirmed: boolean
+  onDeployed: () => void
+  onConfirmed: () => void
+}) {
+  const live = useLive()
+  const connected = useConnected()
+  type Phase = "idle" | "restarting" | "checking" | "mismatch" | "missing"
+  const [phase, setPhase] = useState<Phase>("idle")
+  const [mismatches, setMismatches] = useState<string[]>([])
+  const dropped = useRef(false)
+  const offsetTopic = (m: ModuleName) => `/Tuning/${driveName}/modules/${m}/absoluteEncoderOffset`
+
+  useEffect(() => {
+    if (phase !== "restarting") return
+    if (!connected) dropped.current = true
+    else if (dropped.current) setPhase("checking")
+  }, [phase, connected])
+
+  useEffect(() => {
+    if (phase !== "checking") return
+    const started = Date.now()
+    const id = setInterval(() => {
+      const values = MODULE_KEYS.map((m) => live.nt.get<number>(offsetTopic(m)))
+      if (values.every((v) => typeof v === "number")) {
+        clearInterval(id)
+        const wrong = MODULE_KEYS.flatMap((m, i) => {
+          const expected = config.modules[m].absoluteEncoderOffset
+          return Math.abs((values[i] as number) - expected) > 0.01
+            ? [`${MODULE_NAMES[m]} reads ${(values[i] as number).toFixed(2)}°, recorded ${expected.toFixed(2)}°`]
+            : []
+        })
+        setMismatches(wrong)
+        if (wrong.length === 0) {
+          setPhase("idle")
+          onConfirmed()
+        } else setPhase("mismatch")
+      } else if (Date.now() - started > 10_000) {
+        clearInterval(id)
+        setPhase("missing")
+      }
+    }, 500)
+    return () => clearInterval(id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase])
+
+  const start = () => {
+    dropped.current = false
+    setPhase("restarting")
+    onDeployed()
+  }
+
+  if (confirmed && phase === "idle") {
+    return (
+      <div className="space-y-2 rounded-md border border-green-600/40 bg-green-600/5 p-4">
+        <p className="flex items-center gap-2 font-semibold text-green-700 dark:text-green-400">
+          <CircleCheck className="icon-semibold h-5 w-5" /> Deployed. Your swerve drive is set up.
+        </p>
+        <p className="text-sm text-muted-foreground">The robot came back with the offsets you recorded.</p>
+      </div>
+    )
+  }
+  return (
+    <div className="space-y-3 rounded-md border border-border p-4">
+      <p className="text-sm font-semibold">Check the deploy</p>
+      {phase === "idle" && (
+        <>
+          <p className="text-sm text-muted-foreground">
+            Deploy the config or the new project, then press the button. Guided Setup waits for the robot program to
+            restart and checks it uses your offsets.
+          </p>
+          <Button size="sm" onClick={start}>
+            <CircleCheck className="h-4 w-4" />
+            I&apos;ve deployed it
+          </Button>
+        </>
+      )}
+      {phase === "restarting" && (
+        <div className="flex flex-wrap items-center gap-3">
+          <p className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Loader2 className="h-4 w-4 motion-safe:animate-spin" /> Waiting for the robot program to restart...
+          </p>
+          <Button size="sm" variant="ghost" onClick={() => setPhase("checking")}>
+            It already restarted
+          </Button>
+        </div>
+      )}
+      {phase === "checking" && (
+        <p className="flex items-center gap-2 text-sm text-muted-foreground">
+          <Loader2 className="h-4 w-4 motion-safe:animate-spin" /> Reading the robot&apos;s offsets...
+        </p>
+      )}
+      {phase === "mismatch" && (
+        <>
+          <p className="flex items-start gap-2 text-sm text-destructive">
+            <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" /> The robot&apos;s offsets aren&apos;t the ones you
+            recorded, so it may still run the old config. Deploy again.
+          </p>
+          <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
+            {mismatches.map((m) => (
+              <li key={m}>{m}</li>
+            ))}
+          </ul>
+          <Button size="sm" variant="outline" className="bg-transparent" onClick={start}>
+            I&apos;ve deployed it again
+          </Button>
+        </>
+      )}
+      {phase === "missing" && (
+        <>
+          <p className="flex items-start gap-2 text-sm text-amber-700 dark:text-amber-400">
+            <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" /> The robot doesn&apos;t publish its absolute encoder
+            offsets, so the deploy can&apos;t be checked here. That needs a YAMS with each module&apos;s
+            absoluteEncoderOffset tuning entry.
+          </p>
+          <Button size="sm" variant="outline" className="bg-transparent" onClick={() => setPhase("checking")}>
+            Check again
+          </Button>
+        </>
+      )}
     </div>
   )
 }
@@ -1058,7 +1199,7 @@ function Wizard({
     "tune-azimuth": p.azimuthTuned,
     "tune-drive": p.driveTuned,
     spin: p.spinMatches,
-    finish: false,
+    finish: p.finalDeployed === true,
   }
 
   const configDone = state.configDone ?? []
@@ -1435,17 +1576,17 @@ function Wizard({
               </Button>
             </div>
           </div>
-          {changed.length > 0 && (
-            <p className="text-sm text-muted-foreground">
-              Changed since your last deploy: <span className="font-mono text-xs">{changed.join(", ")}</span>
-            </p>
-          )}
-          <Button variant="ghost" asChild>
-            <Link href="/guide#field">
-              Next: verify it on the field
-              <ArrowRight className="h-4 w-4" />
-            </Link>
-          </Button>
+          <FinalDeployCheck
+            config={state.config}
+            driveName={live.driveName}
+            demo={demo}
+            confirmed={p.finalDeployed === true}
+            onDeployed={() => {
+              deploy()
+              demo?.restartProgram()
+            }}
+            onConfirmed={() => progress((pr) => ({ ...pr, finalDeployed: true }))}
+          />
         </div>
       )
       break
@@ -1465,7 +1606,11 @@ function Wizard({
               done: count(p.rotate) + count(p.wheels) + (p.gyro === "pass" ? 1 : 0) + (p.offsetsRecorded ? 1 : 0) + count(p.aligned),
               total: 14,
             }
-          : { label: "Tuning", done: (p.azimuthTuned ? 1 : 0) + (p.driveTuned ? 1 : 0) + (p.spinMatches ? 1 : 0), total: 3 }
+          : {
+              label: "Tuning",
+              done: (p.azimuthTuned ? 1 : 0) + (p.driveTuned ? 1 : 0) + (p.spinMatches ? 1 : 0) + (p.finalDeployed ? 1 : 0),
+              total: 4,
+            }
   const phase = progressOf(stage.group)
   const phaseBar = (
     <div className="space-y-1.5" role="progressbar" aria-label={phase.label} aria-valuemin={0} aria-valuemax={phase.total} aria-valuenow={phase.done}>
