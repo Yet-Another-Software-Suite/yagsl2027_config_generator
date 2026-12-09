@@ -94,9 +94,10 @@ const STAGES = [
   { id: "project", group: "Project", title: "Create project" },
   { id: "connect", group: "Project", title: "Connect" },
   { id: "rotate", group: "Check", title: "Turn each module" },
+  // Right after the modules turn the right way: the wheels stay pointed forward, bevel gears left, for rolling them.
+  { id: "offsets", group: "Check", title: "Wheel offsets" },
   { id: "wheels", group: "Check", title: "Roll each wheel" },
   { id: "gyro-check", group: "Check", title: "Rotate the robot" },
-  { id: "offsets", group: "Check", title: "Wheel offsets" },
   { id: "tune-azimuth", group: "Tune", title: "Tune the azimuth" },
   { id: "tune-drive", group: "Tune", title: "Tune the drive" },
   { id: "spin", group: "Tune", title: "Spin test" },
@@ -1246,7 +1247,7 @@ function Wizard({
     case "wheels":
       body = (
         <div className="space-y-4">
-          <StageHeading title="Roll each wheel">Wheels pointing forward, bevel gears left. Roll each one forward by hand.</StageHeading>
+          <StageHeading title="Roll each wheel">With the wheels still pointing forward, bevel gears left, roll each one forward by hand.</StageHeading>
           <WheelCheck
             deployed={deployed}
             results={p.wheels}

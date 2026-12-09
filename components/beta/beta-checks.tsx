@@ -432,12 +432,6 @@ export function WheelCheck(props: {
   return (
     <div className="space-y-3">
       <DisabledNotice demo={props.demo} />
-      {props.demo && (
-        <Button size="sm" variant="secondary" className="h-7" onClick={() => props.demo!.pointForward()}>
-          <Hand className="h-3.5 w-3.5" />
-          Point the wheels forward
-        </Button>
-      )}
       <CornerChecks {...props} Active={ActiveWheel} passText="Passed" />
     </div>
   )
@@ -602,12 +596,6 @@ export function AlignCheck({
   return (
     <div className="space-y-3">
       <DisabledNotice demo={demo} />
-      {demo && (
-        <Button size="sm" variant="secondary" className="h-7" onClick={() => demo.pointForward()}>
-          <Hand className="h-3.5 w-3.5" />
-          Point the wheels forward
-        </Button>
-      )}
       <TestList>
         {order.map((m, i) => (
           <TestRow key={m} title={MODULE_NAMES[m]} state={results[m] === "pass" ? "pass" : "active"} values={<Value label="angle" value={angles[i]} unit="°" />} />
