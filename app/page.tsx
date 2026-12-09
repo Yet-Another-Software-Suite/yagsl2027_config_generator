@@ -197,6 +197,12 @@ export default function Home() {
                   </a>
                 </Button>
                 <Button variant="outline" className="w-full sm:w-auto bg-transparent" asChild>
+                  <Link href="/beta">
+                    <FlaskConical className="h-4 w-4" />
+                    Try the beta
+                  </Link>
+                </Button>
+                <Button variant="outline" className="w-full sm:w-auto bg-transparent" asChild>
                   <Link href="/guide">
                     <BookOpen className="h-4 w-4" />
                     Quick Start Guide
@@ -215,13 +221,7 @@ export default function Home() {
                   Download Config
                 </Button>
               </div>
-              <div className="flex items-center justify-end gap-2 sm:justify-start">
-                <Button variant="outline" size="sm" className="bg-transparent" asChild>
-                  <Link href="/beta">
-                    <FlaskConical className="h-4 w-4" />
-                    Try the beta
-                  </Link>
-                </Button>
+              <div className="flex justify-end sm:justify-start">
                 <ThemeToggle />
               </div>
             </div>
