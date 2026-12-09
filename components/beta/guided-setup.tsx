@@ -882,12 +882,15 @@ function Wizard({
 
   const configDone = state.configDone ?? []
   const remaining = CONFIG_SECTIONS.filter((id) => !configDone.includes(id))
-  /** Mark this part of the config done, then go to the next one that isn't, or Create project. */
+  /**
+   * Mark only this part of the config done and go to the next part. After the last part, Create project once every
+   * part is done, or else the first part that isn't.
+   */
   const markDone = (id: ConfigSection) => {
     const done = configDone.includes(id) ? configDone : [...configDone, id]
-    const after = [...CONFIG_SECTIONS.slice(CONFIG_SECTIONS.indexOf(id) + 1), ...CONFIG_SECTIONS.slice(0, CONFIG_SECTIONS.indexOf(id))]
     update((s) => ({ ...s, configDone: done }))
-    goTo(after.find((other) => !done.includes(other)) ?? "project")
+    const following = CONFIG_SECTIONS[CONFIG_SECTIONS.indexOf(id) + 1]
+    goTo(following ?? CONFIG_SECTIONS.find((other) => !done.includes(other)) ?? "project")
   }
 
   const next = () => {
@@ -911,9 +914,9 @@ function Wizard({
   const loadConfig = async (loading: Promise<ConfigData>, name: string) => {
     try {
       const config = await loading
-      // A whole config: every part counts as done, and the checks catch anything wrong.
-      update((s) => ({ ...s, config, configDone: [...CONFIG_SECTIONS], stage: "physical", furthest: Math.max(s.furthest, stageIndex("project")) }))
-      toast({ title: `Loaded ${name}`, description: "Check each step, or go straight to Create project." })
+      // Each part is still checked and marked done, one at a time.
+      update((s) => ({ ...s, config, configDone: [], stage: "physical", furthest: Math.max(s.furthest, stageIndex("swerve")) }))
+      toast({ title: `Loaded ${name}`, description: "Check each part and press Done." })
     } catch (error) {
       toast({ title: "Couldn't load that config", description: error instanceof Error ? error.message : String(error), variant: "destructive" })
     }
