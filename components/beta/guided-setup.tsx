@@ -62,7 +62,8 @@ import { withBasePath } from "@/lib/base-path"
 import type { ConfigData } from "@/lib/types"
 import { DEFAULT_CONFIG, MODULE_KEYS, MODULE_NAMES, type ModuleName, withInversion, withModule } from "@/lib/config-state"
 import { moduleEncoderError } from "@/lib/config-options"
-import { buildZip, configFiles, uploadZip } from "@/lib/zip-utils"
+import { buildZip, configFiles } from "@/lib/zip-utils"
+import { configFromDrop, configFromPickedFolder, configFromZip } from "@/lib/config-import"
 import { CONFIG_DIR, FRAMEWORKS, type Framework, buildProject, examplesVersion, projectName } from "@/lib/beta-project"
 import { DemoNT, cornerOf, type DemoOp } from "@/lib/demo-nt"
 import { DemoContext, DemoGyroFault, DemoModuleFaults } from "@/components/beta/demo-breaker"
@@ -462,10 +463,11 @@ function SpinCheck({ answered, onAnswer }: { answered: boolean; onAnswer: (match
   )
 }
 
-/** The first step: upload the config you have, by dropping it or picking it, or create a new one. */
-function StartStage({ onFile, onNew }: { onFile: (file: File) => void; onNew: () => void }) {
+/** The first step: upload the config you have (a zip or a folder, dropped or picked), or create a new one. */
+function StartStage({ onLoad, onNew }: { onLoad: (loading: Promise<ConfigData>, name: string) => void; onNew: () => void }) {
   const [dragging, setDragging] = useState(false)
-  const input = useRef<HTMLInputElement>(null)
+  const zipInput = useRef<HTMLInputElement>(null)
+  const folderInput = useRef<HTMLInputElement>(null)
   return (
     <div className="space-y-6">
       <StageHeading title="Start">Use the config you have, or create a new one.</StageHeading>
@@ -480,8 +482,8 @@ function StartStage({ onFile, onNew }: { onFile: (file: File) => void; onNew: ()
           onDrop={(e) => {
             e.preventDefault()
             setDragging(false)
-            const file = e.dataTransfer.files?.[0]
-            if (file) onFile(file)
+            const name = e.dataTransfer.files?.[0]?.name ?? "your config"
+            onLoad(configFromDrop(e.dataTransfer), name)
           }}
           data-dropzone
           className={cn(
@@ -492,20 +494,40 @@ function StartStage({ onFile, onNew }: { onFile: (file: File) => void; onNew: ()
           <Upload className="h-8 w-8 text-muted-foreground" />
           <div className="space-y-1">
             <p className="text-sm font-semibold">Upload your config</p>
-            <p className="text-sm text-muted-foreground">Drop your swerve-config.zip here</p>
+            <p className="text-sm text-muted-foreground">Drop your config zip or folder here, or your whole robot project</p>
           </div>
-          <Button variant="outline" className="bg-transparent" onClick={() => input.current?.click()}>
-            Select a zip
-          </Button>
+          <div className="flex flex-wrap justify-center gap-2">
+            <Button variant="outline" className="bg-transparent" onClick={() => zipInput.current?.click()}>
+              Select a zip
+            </Button>
+            <Button variant="outline" className="bg-transparent" onClick={() => folderInput.current?.click()}>
+              Select a folder
+            </Button>
+          </div>
           <input
-            ref={input}
+            ref={zipInput}
             type="file"
             accept=".zip"
             className="hidden"
+            data-input="zip"
             onChange={(e) => {
               const file = e.target.files?.[0]
               e.target.value = ""
-              if (file) onFile(file)
+              if (file) onLoad(configFromZip(file), file.name)
+            }}
+          />
+          <input
+            ref={folderInput}
+            type="file"
+            className="hidden"
+            data-input="folder"
+            // Not in React's types, but every current browser picks a folder with it.
+            {...({ webkitdirectory: "" } as Record<string, string>)}
+            onChange={(e) => {
+              const files = e.target.files
+              const name = files?.[0]?.webkitRelativePath.split("/")[0] || "the folder"
+              if (files && files.length > 0) onLoad(configFromPickedFolder(files), name)
+              e.target.value = ""
             }}
           />
         </div>
@@ -854,12 +876,12 @@ function Wizard({
     }
   }
 
-  /** Start from a config zip: every step up to Create project opens, starting at the module type. */
-  const loadConfig = async (file: File) => {
+  /** Start from the config you have: every step up to Create project opens, starting at the module type. */
+  const loadConfig = async (loading: Promise<ConfigData>, name: string) => {
     try {
-      const config = await uploadZip(file)
+      const config = await loading
       update((s) => ({ ...s, config, stage: "physical", furthest: Math.max(s.furthest, stageIndex("project")) }))
-      toast({ title: `Loaded ${file.name}`, description: "Check each step, or go straight to Create project." })
+      toast({ title: `Loaded ${name}`, description: "Check each step, or go straight to Create project." })
     } catch (error) {
       toast({ title: "Couldn't load that config", description: error instanceof Error ? error.message : String(error), variant: "destructive" })
     }
@@ -879,7 +901,7 @@ function Wizard({
   let body: ReactNode = null
   switch (state.stage) {
     case "start":
-      body = <StartStage onFile={loadConfig} onNew={() => goTo("physical")} />
+      body = <StartStage onLoad={loadConfig} onNew={() => goTo("physical")} />
       break
     case "project":
       body = (
