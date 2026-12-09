@@ -215,7 +215,13 @@ export default function Home() {
                   Download Config
                 </Button>
               </div>
-              <div className="flex justify-end sm:justify-start">
+              <div className="flex items-center justify-end gap-2 sm:justify-start">
+                <Button variant="outline" size="sm" className="bg-transparent" asChild>
+                  <Link href="/beta">
+                    <FlaskConical className="h-4 w-4" />
+                    Try the beta
+                  </Link>
+                </Button>
                 <ThemeToggle />
               </div>
             </div>
@@ -360,30 +366,6 @@ export default function Home() {
             </ul>
           </DialogContent>
         </Dialog>
-
-        <div className="no-print mt-6 flex flex-col gap-3 rounded-lg border-2 border-dashed border-primary/40 bg-primary/5 p-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-start gap-3">
-            <FlaskConical className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
-            <div className="space-y-1">
-              <p className="text-sm font-semibold">
-                Try the beta: Guided Setup{" "}
-                <span className="ml-1 rounded-sm bg-primary/15 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-primary">
-                  Beta
-                </span>
-              </p>
-              <p className="text-sm text-muted-foreground">
-                Answer one question at a time, download a whole robot project, then check every module and tune it
-                with your robot, live from this site.
-              </p>
-            </div>
-          </div>
-          <Button className="shrink-0" asChild>
-            <Link href="/beta">
-              <FlaskConical className="h-4 w-4" />
-              Try the beta
-            </Link>
-          </Button>
-        </div>
 
         <div className="hidden print:block">
           <ConfigPrintView config={config} />

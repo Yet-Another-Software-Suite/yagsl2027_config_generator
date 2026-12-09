@@ -50,6 +50,8 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { ThemeToggle } from "@/components/theme-toggle"
+import { PrintButton } from "@/components/print-button"
+import { ConfigPrintView } from "@/components/config-print-view"
 import { SiteFooter } from "@/components/site-footer"
 import { GyroConfig } from "@/components/gyro-config"
 import { ModuleConfig } from "@/components/module-config"
@@ -691,7 +693,7 @@ export function GuidedSetup() {
                 </p>
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="no-print flex flex-wrap items-center gap-2">
               <Button variant="outline" size="sm" className="bg-transparent" asChild>
                 <Link href="/">
                   <Settings className="h-4 w-4" />
@@ -704,13 +706,14 @@ export function GuidedSetup() {
                   Need Help?
                 </a>
               </Button>
+              {accepted && state && <PrintButton />}
               <ThemeToggle />
             </div>
           </div>
         </div>
       </header>
-      <div className="yass-stripe" aria-hidden />
-      <main className="container mx-auto px-4 py-4 pb-20 md:py-8">
+      <div className="yass-stripe no-print" aria-hidden />
+      <main className="container mx-auto px-4 py-4 pb-20 md:py-8 print:max-w-none print:p-0">
         {accepted === null || state === null ? (
           <div className="flex justify-center p-12">
             <Loader2 className="h-6 w-6 motion-safe:animate-spin" />
@@ -724,6 +727,12 @@ export function GuidedSetup() {
             }}
           />
         ) : (
+          <>
+          {/* Printing gives the config, as the main page does, not the page around it. */}
+          <div className="hidden print:block">
+            <ConfigPrintView config={state.config} />
+          </div>
+          <div className="no-print">
           <DemoContext.Provider value={demo}>
             <LiveProvider key={state.demo ? `demo-${state.demoRobot}` : "robot"} nt={demo ?? undefined}>
               <Wizard
@@ -758,6 +767,8 @@ export function GuidedSetup() {
               />
             </LiveProvider>
           </DemoContext.Provider>
+          </div>
+          </>
         )}
       </main>
       <SiteFooter />

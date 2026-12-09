@@ -254,6 +254,11 @@
     display: none !important;
   }
 
+  /* pop-up messages, such as "Loaded swerve-config.zip", are for the screen */
+  [role="region"][aria-label^="Notifications"] {
+    display: none !important;
+  }
+
   /* reveal every tab's content (each was force-mounted) instead of only the active one. Each follows on from the
      last rather than starting a new page, which left pages with only a heading on them. */
   .print-all-tabs [data-slot="tabs-content"] {
