@@ -19,6 +19,7 @@ import {
   Download,
   FlaskConical,
   Loader2,
+  Lock,
   MessageCircle,
   OctagonX,
   Pause,
@@ -35,6 +36,7 @@ import { Card } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Separator } from "@/components/ui/separator"
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -1186,18 +1188,29 @@ function Wizard({
         </ol>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
-            <select
-              className="rounded-sm border border-border bg-background px-2 py-1 text-sm"
-              value={state.stage}
-              onChange={(e) => goTo(e.target.value as StageId)}
-              aria-label="Go to a step"
-            >
-              {STAGES.map((s, i) => (
-                <option key={s.id} value={s.id} disabled={i > state.furthest}>
-                  {i + 1}. {s.title}
-                </option>
-              ))}
-            </select>
+            <Select value={state.stage} onValueChange={(value) => goTo(value as StageId)}>
+              <SelectTrigger className="h-9 w-56" aria-label="Go to a step" data-step={state.stage}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {GROUPS.map((group) => (
+                  <SelectGroup key={group}>
+                    <SelectLabel className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">{group}</SelectLabel>
+                    {STAGES.map((s, i) =>
+                      s.group === group ? (
+                        <SelectItem key={s.id} value={s.id} disabled={i > state.furthest}>
+                          <span className="flex items-center gap-2">
+                            <span className="w-5 font-mono text-xs text-muted-foreground">{i + 1}</span>
+                            {s.title}
+                            {i > state.furthest && <Lock className="h-3 w-3 text-muted-foreground" />}
+                          </span>
+                        </SelectItem>
+                      ) : null,
+                    )}
+                  </SelectGroup>
+                ))}
+              </SelectContent>
+            </Select>
             {demo && (
               <span className="flex items-center gap-1 rounded-sm bg-primary/15 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-primary">
                 <FlaskConical className="h-3 w-3" /> Demo robot

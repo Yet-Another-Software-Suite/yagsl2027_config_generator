@@ -6,7 +6,7 @@ import { useId, useState, type ReactNode } from "react"
 import { ArrowRight } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
-import { Label } from "@/components/ui/label"
+import { cn } from "@/lib/utils"
 
 /** Raise this when the terms change, so everyone accepts the current ones. */
 export const DISCLAIMER_VERSION = "1.0"
@@ -125,19 +125,28 @@ export function BetaDisclaimer({ onAccept }: { onAccept: () => void }) {
       </div>
 
       <form
-        className="space-y-4"
+        className="flex flex-col gap-3 sm:flex-row sm:items-stretch"
         onSubmit={(event) => {
           event.preventDefault()
           if (agreed) onAccept()
         }}
       >
-        <div className="flex items-start gap-3">
-          <Checkbox id={checkboxId} checked={agreed} onCheckedChange={(value) => setAgreed(value === true)} className="mt-0.5" />
-          <Label htmlFor={checkboxId} className="cursor-pointer text-sm leading-snug">
-            I have read this disclaimer in full, I understand it, and I agree to its terms.
-          </Label>
-        </div>
-        <Button type="submit" disabled={!agreed}>
+        <label
+          htmlFor={checkboxId}
+          className={cn(
+            "flex flex-1 cursor-pointer items-start gap-3 rounded-md border-2 p-4 transition-colors",
+            agreed ? "border-primary bg-primary/10" : "border-border bg-card hover:border-primary/50",
+          )}
+        >
+          <Checkbox id={checkboxId} checked={agreed} onCheckedChange={(value) => setAgreed(value === true)} className="mt-0.5 h-5 w-5" />
+          <span className="space-y-1">
+            <span className="block text-sm font-semibold">I agree to the terms</span>
+            <span className="block text-sm text-muted-foreground">
+              I have read this disclaimer in full, I understand it, and I agree to its terms.
+            </span>
+          </span>
+        </label>
+        <Button type="submit" size="lg" disabled={!agreed} className="h-auto min-h-12 px-6 sm:self-stretch">
           Accept and continue
           <ArrowRight className="h-4 w-4" />
         </Button>
