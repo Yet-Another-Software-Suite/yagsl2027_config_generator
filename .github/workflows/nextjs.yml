@@ -70,8 +70,16 @@ jobs:
         uses: actions/configure-pages@v5
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      # next/font downloads the Google fonts during the build, which now and then fails on a network hiccup, so try
+      # up to three times.
       - name: Build with Next.js
-        run: pnpm run build
+        run: |
+          for attempt in 1 2 3; do
+            pnpm run build && exit 0
+            echo "Build attempt $attempt failed"
+            sleep 15
+          done
+          exit 1
         env:
           APP_VERSION: ${{ needs.ipk.outputs.version }}
           NEXT_PUBLIC_IPK_FILE: ${{ needs.ipk.outputs.file }}

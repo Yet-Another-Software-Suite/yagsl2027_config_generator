@@ -81,8 +81,16 @@ jobs:
           chmod +x "$RUNNER_TEMP/opkg-build"
 
       # On SystemCore the site is served from "/", so no base path
+      # next/font downloads the Google fonts during the build, which now and then fails on a network hiccup, so try
+      # up to three times.
       - name: Build website
-        run: pnpm build
+        run: |
+          for attempt in 1 2 3; do
+            pnpm build && exit 0
+            echo "Build attempt $attempt failed"
+            sleep 15
+          done
+          exit 1
         env:
           APP_VERSION: ${{ steps.version.outputs.version }}
           NEXT_PUBLIC_BASE_PATH: ""

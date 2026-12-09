@@ -483,7 +483,7 @@ function EditPane({
     selection === "physical" ? "Physical properties" : selection === "swerve" ? "Swerve drive" : `${MODULE_NAMES[selection]} module`
 
   return (
-    <div className="space-y-4 rounded-md border border-border p-4">
+    <div data-pane="editor" className="space-y-4 rounded-md border border-border p-4">
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-base font-semibold">{title}</h3>
         <Button size="icon" variant="ghost" className="h-7 w-7" onClick={onCancel} aria-label="Cancel">
@@ -1048,6 +1048,33 @@ function Wizard({
       break
   }
 
+  // The phase's progress, for the bar above the steps.
+  const count = (results: Partial<Record<ModuleName, CheckResult>>) => MODULE_KEYS.filter((m) => results[m] === "pass").length
+  const phase: { label: string; done: number; total: number } =
+    stage.group === "Configure"
+      ? { label: "Configuring the robot", done: index, total: stageIndex("project") }
+      : stage.group === "Project"
+        ? { label: "Creating the project", done: (state.downloaded || demo ? 1 : 0) + (state.deployed ? 1 : 0) + (connected && statesPublished ? 1 : 0), total: 3 }
+        : stage.group === "Check"
+          ? {
+              label: "Verifying the robot",
+              done: count(p.rotate) + count(p.wheels) + (p.gyro === "pass" ? 1 : 0) + (p.offsetsRecorded ? 1 : 0) + count(p.aligned),
+              total: 14,
+            }
+          : { label: "Tuning", done: (p.azimuthTuned ? 1 : 0) + (p.driveTuned ? 1 : 0) + (p.spinMatches ? 1 : 0), total: 3 }
+  const phaseBar = (
+    <div className="space-y-1.5" role="progressbar" aria-label={phase.label} aria-valuemin={0} aria-valuemax={phase.total} aria-valuenow={phase.done}>
+      <div className="flex items-baseline justify-between gap-2 text-xs">
+        <span className="font-medium">{phase.label}</span>
+        <span className="font-mono text-muted-foreground">
+          {phase.done} of {phase.total}
+        </span>
+      </div>
+      <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+        <div className="h-full rounded-full bg-primary transition-all duration-500" style={{ width: `${(phase.done / phase.total) * 100}%` }} />
+      </div>
+    </div>
+  )
   const live_ = index >= stageIndex("connect") && connected
   // While configuring: the module being filled in is highlighted, the ones already filled in are green.
   const configStatus = Object.fromEntries(
@@ -1206,6 +1233,7 @@ function Wizard({
               )}
             </aside>
             <div className="min-w-0 lg:flex lg:min-h-0 lg:flex-col">
+              <div className="border-b border-border px-4 py-3 md:px-6">{phaseBar}</div>
               <div className="p-4 md:p-6 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">{content}</div>
               <div className="border-t border-border bg-card px-4 py-3 md:px-6">{nav}</div>
             </div>

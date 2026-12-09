@@ -55,8 +55,11 @@ export function ModuleConfig({ moduleName, config, sharedGearing, onChange, comp
       {!compact && <h3 className="text-lg font-semibold">{moduleName} Module</h3>}
 
       {/* Drive Motor */}
-      <div>
-        <h4 className="text-sm font-medium mb-3 text-muted-foreground">Drive Motor</h4>
+      <Section
+        title="Drive Motor"
+        collapsible={compact}
+        summary={`${motorControllerName(splitMotorType(config.drive.type).controller)} ${motorName(splitMotorType(config.drive.type).motor)}, CAN ID ${config.drive.id}`}
+      >
         <div className={compact ? "grid gap-4 sm:grid-cols-2" : "grid gap-4 md:grid-cols-4"}>
           <MotorTypeFields
             motorType={config.drive.type}
@@ -84,13 +87,16 @@ export function ModuleConfig({ moduleName, config, sharedGearing, onChange, comp
             onChange={(canbus) => onChange({ ...config, drive: { ...config.drive, canbus } })}
           />
         </div>
-      </div>
+      </Section>
 
       <Separator />
 
       {/* Angle Motor */}
-      <div>
-        <h4 className="text-sm font-medium mb-3 text-muted-foreground">Angle Motor</h4>
+      <Section
+        title="Angle Motor"
+        collapsible={compact}
+        summary={`${motorControllerName(splitMotorType(config.angle.type).controller)} ${motorName(splitMotorType(config.angle.type).motor)}, CAN ID ${config.angle.id}`}
+      >
         <div className={compact ? "grid gap-4 sm:grid-cols-2" : "grid gap-4 md:grid-cols-4"}>
           <MotorTypeFields
             motorType={config.angle.type}
@@ -118,13 +124,17 @@ export function ModuleConfig({ moduleName, config, sharedGearing, onChange, comp
             onChange={(canbus) => onChange({ ...config, angle: { ...config.angle, canbus } })}
           />
         </div>
-      </div>
+      </Section>
 
       <Separator />
 
       {/* Absolute Encoder */}
-      <div>
-        <h4 className="text-sm font-medium mb-3 text-muted-foreground">Absolute Encoder</h4>
+      <Section
+        title="Absolute Encoder"
+        collapsible={compact}
+        summary={`${encoderName(config.absoluteEncoder.type)}${isAttached ? "" : usesChannel ? `, channel ${config.absoluteEncoder.channel}` : `, CAN ID ${config.absoluteEncoder.id}`}`}
+        forceOpen={encoderError !== null}
+      >
         <div className={compact ? "grid gap-4 sm:grid-cols-2" : "grid gap-4 md:grid-cols-4"}>
           <div className="space-y-2">
             <Label>Connection</Label>
@@ -238,7 +248,7 @@ export function ModuleConfig({ moduleName, config, sharedGearing, onChange, comp
           </div>
         </div>
         )}
-      </div>
+      </Section>
 
       <Separator />
 
@@ -306,6 +316,43 @@ export function ModuleConfig({ moduleName, config, sharedGearing, onChange, comp
 
       <AdvancedSection moduleName={moduleName} config={config} sharedGearing={sharedGearing} onChange={onChange} compact={compact} />
     </div>
+  )
+}
+
+/**
+ * A titled group of fields. Collapsible ones start open and show a one-line summary of their values when closed.
+ */
+function Section({
+  title,
+  collapsible,
+  summary,
+  forceOpen = false,
+  children,
+}: {
+  title: string
+  collapsible: boolean
+  summary: string
+  /** Kept open, such as while it holds an error. */
+  forceOpen?: boolean
+  children: React.ReactNode
+}) {
+  const [open, setOpen] = useState(true)
+  if (!collapsible)
+    return (
+      <div>
+        <h4 className="text-sm font-medium mb-3 text-muted-foreground">{title}</h4>
+        {children}
+      </div>
+    )
+  return (
+    <Collapsible open={open || forceOpen} onOpenChange={setOpen}>
+      <CollapsibleTrigger className="group mb-3 flex w-full items-center gap-2 text-left text-sm font-medium text-muted-foreground hover:text-foreground">
+        <ChevronRight className="h-4 w-4 shrink-0 transition-transform group-data-[state=open]:rotate-90" aria-hidden="true" />
+        {title}
+        <span className="truncate font-normal group-data-[state=open]:hidden">{summary}</span>
+      </CollapsibleTrigger>
+      <CollapsibleContent>{children}</CollapsibleContent>
+    </Collapsible>
   )
 }
 

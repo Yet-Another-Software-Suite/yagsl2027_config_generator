@@ -217,7 +217,7 @@ function ActiveRotate({ corner, deployed, resetKey, skip, onPass, onProblem, onF
   if (moved && moved !== expected) {
     const c = cornerOf(deployed, moved)
     problem = {
-      text: `This is ${MODULE_NAMES[moved]}, but its location puts it in the ${CORNER_NAMES[c].toLowerCase()} corner.`,
+      text: `The ${CORNER_NAMES[corner].toLowerCase()} module is ${MODULE_NAMES[moved]} in the config, whose location says ${CORNER_NAMES[c].toLowerCase()}.`,
       stage: moved,
     }
   } else if (moved && encoderOf && encoderOf !== moved)
@@ -362,7 +362,7 @@ function ActiveWheel({ corner, deployed, resetKey, skip, onPass, onProblem, onFi
   let problem: { text: string; stage: FixStage } | null = null
   if (moved && moved !== expected)
     problem = {
-      text: `This is ${MODULE_NAMES[moved]}, but its location puts it in the ${CORNER_NAMES[cornerOf(deployed, moved)].toLowerCase()} corner.`,
+      text: `The ${CORNER_NAMES[corner].toLowerCase()} wheel is ${MODULE_NAMES[moved]} in the config, whose location says ${CORNER_NAMES[cornerOf(deployed, moved)].toLowerCase()}.`,
       stage: moved,
     }
   else if (module && d <= -0.05) problem = { text: "Forward reads negative. Invert the drive motor.", stage: module }
