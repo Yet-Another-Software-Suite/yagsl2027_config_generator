@@ -38,6 +38,14 @@ If a dropdown is missing an option YAGSL supports, or the exported JSON doesn't 
 
 If something's wrong with the instructions themselves (a step is in the wrong order, a diagram is misleading, a doc link is stale), this is the half to fix. If you're adding a new step, add its id to both the tab's step array and `tabSteps` in `tuning-guide.tsx`.
 
+**Guided Setup, a beta** (`/beta`, i.e. `app/beta/page.tsx`) - the config with a swerve widget beside it, a whole robot project built in the browser, then a verifier that checks the robot live and helps tune it. A disclaimer and AI acknowledgement come first; a demo robot can stand in for a real one.
+
+- `components/beta/guided-setup.tsx` - the steps, the saved progress (browser storage) and the editor that opens from the widget
+- `components/beta/beta-checks.tsx` - the checks: turn each module, roll each wheel, rotate the robot, offsets
+- `components/beta/swerve-widget.tsx` - the widget; `components/beta/demo-breaker.tsx` - the demo robot's fault toggles
+- `lib/beta-project.ts` - builds the project from the latest YAGSL example, which each YAGSL release uploads to the CDN and config.yagsl.com serves at `/yagsl-examples/` (the SystemCore package carries its own copy)
+- `lib/demo-nt.ts` - the demo robot, standing in for the NetworkTables connection
+
 ## Local dev
 
 ```

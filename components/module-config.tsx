@@ -36,9 +36,13 @@ interface ModuleConfigProps {
   /** The gearing from Physical Properties, which a gearing override starts from. */
   sharedGearing: Gearing
   onChange: (config: ModuleConfigData) => void
+  /**
+   * Only the fields every module needs, without the title: the offset and the inversions move into Advanced. Guided Setup uses it, since the module type sets the inversions and the checks find the offsets.
+   */
+  compact?: boolean
 }
 
-export function ModuleConfig({ moduleName, config, sharedGearing, onChange }: ModuleConfigProps) {
+export function ModuleConfig({ moduleName, config, sharedGearing, onChange, compact = false }: ModuleConfigProps) {
   const isAttached = config.absoluteEncoder.type.endsWith("_attached")
   const usesChannel = config.absoluteEncoder.type.endsWith("_dio") || config.absoluteEncoder.type.endsWith("_analog")
   const showEncoderFields = !isAttached
@@ -48,12 +52,12 @@ export function ModuleConfig({ moduleName, config, sharedGearing, onChange }: Mo
 
   return (
     <div className="space-y-6">
-      <h3 className="text-lg font-semibold">{moduleName} Module</h3>
+      {!compact && <h3 className="text-lg font-semibold">{moduleName} Module</h3>}
 
       {/* Drive Motor */}
       <div>
         <h4 className="text-sm font-medium mb-3 text-muted-foreground">Drive Motor</h4>
-        <div className="grid gap-4 md:grid-cols-4">
+        <div className={compact ? "grid gap-4 sm:grid-cols-2" : "grid gap-4 md:grid-cols-4"}>
           <MotorTypeFields
             motorType={config.drive.type}
             onChange={(type) => onChange({ ...config, drive: { ...config.drive, type: type as any } })}
@@ -87,7 +91,7 @@ export function ModuleConfig({ moduleName, config, sharedGearing, onChange }: Mo
       {/* Angle Motor */}
       <div>
         <h4 className="text-sm font-medium mb-3 text-muted-foreground">Angle Motor</h4>
-        <div className="grid gap-4 md:grid-cols-4">
+        <div className={compact ? "grid gap-4 sm:grid-cols-2" : "grid gap-4 md:grid-cols-4"}>
           <MotorTypeFields
             motorType={config.angle.type}
             onChange={(type) => onChange({ ...config, angle: { ...config.angle, type: type as any } })}
@@ -121,7 +125,7 @@ export function ModuleConfig({ moduleName, config, sharedGearing, onChange }: Mo
       {/* Absolute Encoder */}
       <div>
         <h4 className="text-sm font-medium mb-3 text-muted-foreground">Absolute Encoder</h4>
-        <div className="grid gap-4 md:grid-cols-4">
+        <div className={compact ? "grid gap-4 sm:grid-cols-2" : "grid gap-4 md:grid-cols-4"}>
           <div className="space-y-2">
             <Label>Connection</Label>
             <Select
@@ -210,6 +214,7 @@ export function ModuleConfig({ moduleName, config, sharedGearing, onChange }: Mo
           )}
         </div>
 
+        {!compact && (
         <div className="grid gap-4 md:grid-cols-2 mt-4">
           <div className="space-y-2">
             <Label>Offset (degrees)</Label>
@@ -232,11 +237,14 @@ export function ModuleConfig({ moduleName, config, sharedGearing, onChange }: Mo
             <Label className="cursor-pointer">Invert Encoder</Label>
           </div>
         </div>
+        )}
       </div>
 
       <Separator />
 
       {/* Motor Inversions */}
+      {!compact && (
+      <>
       <div>
         <h4 className="text-sm font-medium mb-3 text-muted-foreground">Motor Inversions</h4>
         <div className="flex gap-6">
@@ -269,6 +277,8 @@ export function ModuleConfig({ moduleName, config, sharedGearing, onChange }: Mo
       </div>
 
       <Separator />
+      </>
+      )}
 
       {/* Location */}
       <div>
@@ -294,7 +304,7 @@ export function ModuleConfig({ moduleName, config, sharedGearing, onChange }: Mo
 
       <Separator />
 
-      <AdvancedSection moduleName={moduleName} config={config} sharedGearing={sharedGearing} onChange={onChange} />
+      <AdvancedSection moduleName={moduleName} config={config} sharedGearing={sharedGearing} onChange={onChange} compact={compact} />
     </div>
   )
 }
@@ -308,11 +318,14 @@ function AdvancedSection({
   config,
   sharedGearing,
   onChange,
+  compact,
 }: {
   moduleName: string
   config: ModuleConfigData
   sharedGearing: Gearing
   onChange: (config: ModuleConfigData) => void
+  /** Also holds the offset and the inversions. */
+  compact: boolean
 }) {
   const idPrefix = moduleName.toLowerCase().replace(/\s+/g, "-")
   const overridden = config.gearing !== undefined
@@ -335,6 +348,47 @@ function AdvancedSection({
         {advancedNote && <span className="font-normal">({advancedNote})</span>}
       </CollapsibleTrigger>
       <CollapsibleContent className="mt-4 space-y-6">
+        {compact && (
+          <>
+            <div className="grid gap-4 md:grid-cols-2">
+              <div className="space-y-2">
+                <Label htmlFor={`${idPrefix}-offset`}>Absolute encoder offset (degrees)</Label>
+                <NumberInput
+                  id={`${idPrefix}-offset`}
+                  value={config.absoluteEncoderOffset}
+                  onValueChange={(absoluteEncoderOffset) => onChange({ ...config, absoluteEncoderOffset })}
+                />
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-6">
+              {(
+                [
+                  ["encoder", "Invert encoder", config.absoluteEncoderInverted],
+                  ["drive", "Invert drive", config.inverted.drive],
+                  ["angle", "Invert angle", config.inverted.angle],
+                ] as const
+              ).map(([key, label, checked]) => (
+                <div key={key} className="flex items-center space-x-2">
+                  <Checkbox
+                    id={`${idPrefix}-invert-${key}`}
+                    checked={checked}
+                    onCheckedChange={(value) =>
+                      onChange(
+                        key === "encoder"
+                          ? { ...config, absoluteEncoderInverted: value === true }
+                          : { ...config, inverted: { ...config.inverted, [key]: value === true } },
+                      )
+                    }
+                  />
+                  <Label htmlFor={`${idPrefix}-invert-${key}`} className="cursor-pointer">
+                    {label}
+                  </Label>
+                </div>
+              ))}
+            </div>
+            <Separator />
+          </>
+        )}
         <div>
           <h4 className="text-sm font-medium mb-3 text-muted-foreground">Gearing Override</h4>
           <div className="flex items-center space-x-2">

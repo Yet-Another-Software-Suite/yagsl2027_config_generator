@@ -89,6 +89,16 @@ jobs:
           NEXT_PUBLIC_SYSTEMCORE: 1
           NEXT_TELEMETRY_DISABLED: 1
 
+      # Guided Setup builds a robot project from the latest YAGSL example projects, at /yagsl-examples/. The hosted
+      # site gets them from the CDN; the robot may have no internet, so the package carries a copy.
+      - name: Add the latest YAGSL example projects
+        run: |
+          mkdir -p out/yagsl-examples
+          for file in release.json example-commands2.zip example-commands3.zip; do
+            curl -fsSL "https://config.yagsl.com/yagsl-examples/$file" -o "out/yagsl-examples/$file"
+          done
+          cat out/yagsl-examples/release.json
+
       # opkg-build takes the control files from CONTROL/ and leaves that folder out of the installed files
       - name: Copy the package files
         run: |

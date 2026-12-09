@@ -110,9 +110,10 @@ function writeStorage(key: string, value: string) {
   }
 }
 
-export function LiveProvider({ children }: { children: ReactNode }) {
+/** `nt` replaces the NetworkTables connection, such as Guided Setup's demo robot. */
+export function LiveProvider({ children, nt: givenNt }: { children: ReactNode; nt?: LiveNT }) {
   const ntRef = useRef<LiveNT | null>(null)
-  if (ntRef.current === null) ntRef.current = new LiveNT()
+  if (ntRef.current === null) ntRef.current = givenNt ?? new LiveNT()
   const nt = ntRef.current
 
   const [enabled, setEnabledState] = useState(false)
@@ -251,6 +252,16 @@ export function useNtValue<T>(topic: string): T | undefined {
     nt.subscribe,
     () => nt.get<T>(topic),
     () => undefined,
+  )
+}
+
+/** Whether a topic has a value, re-rendering only when that changes. */
+export function useNtHas(topic: string): boolean {
+  const { nt } = useLive()
+  return useSyncExternalStore(
+    nt.subscribe,
+    () => nt.has(topic),
+    () => false,
   )
 }
 

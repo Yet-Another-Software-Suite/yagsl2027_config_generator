@@ -1,0 +1,1217 @@
+"use client"
+
+// Guided Setup (beta): the config one question at a time, a whole robot project built in the browser, then a verifier
+// that checks the robot live and helps tune it. From Connect on, a swerve widget stays on the right; clicking a module,
+// the frame or the center opens that part of the config in an editor under the step. Saving a change sends you back to
+// Download and deploy with the new config, and the checks start over. A demo robot can stand in for a real one.
+
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
+import Image from "next/image"
+import Link from "next/link"
+import FileSaver from "file-saver"
+import {
+  ArrowRight,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  CircleAlert,
+  CircleCheck,
+  Download,
+  FlaskConical,
+  Loader2,
+  MessageCircle,
+  OctagonX,
+  Pause,
+  Play,
+  Power,
+  RefreshCw,
+  RotateCcw,
+  Settings,
+  Upload,
+  X,
+} from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { Card } from "@/components/ui/card"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { Separator } from "@/components/ui/separator"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
+import { ThemeToggle } from "@/components/theme-toggle"
+import { SiteFooter } from "@/components/site-footer"
+import { GyroConfig } from "@/components/gyro-config"
+import { ModuleConfig } from "@/components/module-config"
+import { PhysicalProperties } from "@/components/physical-properties"
+import { DriveAdvancedSection } from "@/components/drive-advanced"
+import { PIDFProperties } from "@/components/pidf-properties"
+import { SwerveAlignAnimation } from "@/components/swerve-align-animation"
+import { useToast } from "@/hooks/use-toast"
+import { cn } from "@/lib/utils"
+import { withBasePath } from "@/lib/base-path"
+import type { ConfigData } from "@/lib/types"
+import { DEFAULT_CONFIG, MODULE_KEYS, MODULE_NAMES, type ModuleName, withInversion, withModule } from "@/lib/config-state"
+import { moduleEncoderError } from "@/lib/config-options"
+import { buildZip, configFiles, uploadZip } from "@/lib/zip-utils"
+import { CONFIG_DIR, FRAMEWORKS, type Framework, buildProject, examplesVersion, projectName } from "@/lib/beta-project"
+import { DemoNT, cornerOf, type DemoOp } from "@/lib/demo-nt"
+import { DemoContext, DemoGyroFault, DemoModuleFaults } from "@/components/beta/demo-breaker"
+import { GAIN_KEYS, LiveProvider, swerveTopics, useLive, useNtHas, useNtValue, useRobotState } from "@/components/live/live-context"
+import { LiveConnectionCard, RobotStatus, useConnected } from "@/components/live/live-connection"
+import { ON_BLOCKS_CHECKLIST, SafetyDialog } from "@/components/live/live-safety"
+import { LiveTunerControls, type TuneMode } from "@/components/live/live-tuner"
+import { LiveSwerveWidget, SwerveWidget, WidgetViewContext, useWidgetView, type WidgetSelection, type WidgetView } from "@/components/beta/swerve-widget"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
+import { BetaDisclaimer, DISCLAIMER_VERSION } from "@/components/beta/beta-disclaimer"
+import { AlignCheck, type CheckResult, GyroCheck, OffsetsCheck, RotateCheck, WheelCheck } from "@/components/beta/beta-checks"
+
+// ---- Stages ----
+
+const STAGES = [
+  { id: "physical", group: "Configure", title: "Module type" },
+  { id: "frontleft", group: "Configure", title: "Front left module" },
+  { id: "frontright", group: "Configure", title: "Front right module" },
+  { id: "backleft", group: "Configure", title: "Back left module" },
+  { id: "backright", group: "Configure", title: "Back right module" },
+  { id: "swerve", group: "Configure", title: "Gyro" },
+  { id: "project", group: "Project", title: "Create project" },
+  { id: "connect", group: "Project", title: "Connect" },
+  { id: "rotate", group: "Check", title: "Turn each module" },
+  { id: "wheels", group: "Check", title: "Roll each wheel" },
+  { id: "gyro-check", group: "Check", title: "Rotate the robot" },
+  { id: "offsets", group: "Check", title: "Record offsets" },
+  { id: "offsets-deploy", group: "Check", title: "Deploy offsets" },
+  { id: "tune-azimuth", group: "Tune", title: "Tune the azimuth" },
+  { id: "tune-drive", group: "Tune", title: "Tune the drive" },
+  { id: "finish", group: "Tune", title: "Save and finish" },
+] as const
+
+type StageId = (typeof STAGES)[number]["id"]
+const GROUPS = ["Configure", "Project", "Check", "Tune"] as const
+/** The step each part of the widget opens while configuring. */
+const SELECTION_STAGE: Record<WidgetSelection, StageId> = {
+  physical: "physical",
+  swerve: "swerve",
+  frontleft: "frontleft",
+  frontright: "frontright",
+  backleft: "backleft",
+  backright: "backright",
+}
+const stageIndex = (id: StageId) => STAGES.findIndex((s) => s.id === id)
+
+// ---- Saved progress ----
+
+interface Progress {
+  rotate: Partial<Record<ModuleName, CheckResult>>
+  wheels: Partial<Record<ModuleName, CheckResult>>
+  gyro?: CheckResult
+  offsetsRecorded: boolean
+  aligned: Partial<Record<ModuleName, CheckResult>>
+  azimuthTuned: boolean
+  driveTuned: boolean
+  spinMatches: boolean
+}
+
+interface BetaState {
+  v: 3
+  demo: boolean
+  framework: Framework
+  team: string
+  config: ConfigData
+  /** The config the robot is running: what the robot code reads, and where the widget draws each module. */
+  deployedConfig: ConfigData | null
+  /** Counts deploys, so the checks start fresh after each. */
+  deployCount: number
+  /** The config the demo robot was first deployed with: how the demo robot is built. */
+  demoBuiltFrom: ConfigData | null
+  /** The demo robot's faults, or null before it is first deployed (it then gets random ones). */
+  demoOps: DemoOp[] | null
+  /** Counts demo robots, so a new one gets a fresh connection. */
+  demoRobot: number
+  stage: StageId
+  furthest: number
+  downloaded: boolean
+  deployed: boolean
+  progress: Progress
+}
+
+const EMPTY_PROGRESS: Progress = {
+  rotate: {},
+  wheels: {},
+  offsetsRecorded: false,
+  aligned: {},
+  azimuthTuned: false,
+  driveTuned: false,
+  spinMatches: false,
+}
+
+const INITIAL: BetaState = {
+  v: 3,
+  demo: false,
+  framework: "commands2",
+  team: "",
+  config: DEFAULT_CONFIG,
+  deployedConfig: null,
+  deployCount: 0,
+  demoBuiltFrom: null,
+  demoOps: null,
+  demoRobot: 0,
+  stage: "physical",
+  furthest: 0,
+  downloaded: false,
+  deployed: false,
+  progress: EMPTY_PROGRESS,
+}
+
+const STATE_KEY = "yagsl-beta-state"
+const DISCLAIMER_KEY = "yagsl-beta-disclaimer"
+
+function load<T>(key: string): T | null {
+  try {
+    const text = window.localStorage.getItem(key)
+    return text ? (JSON.parse(text) as T) : null
+  } catch {
+    return null
+  }
+}
+
+function save(key: string, value: unknown) {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value))
+  } catch {
+    // A private window can refuse storage; progress just isn't remembered.
+  }
+}
+
+/** The config files that differ between what the robot runs and the config being edited. */
+function changedFiles(state: BetaState): string[] {
+  if (!state.deployedConfig) return []
+  try {
+    const before = configFiles(state.deployedConfig)
+    const after = configFiles(state.config)
+    return Object.keys(after).filter((file) => before[file] !== after[file])
+  } catch {
+    return []
+  }
+}
+
+// ---- Small pieces ----
+
+function Segmented<T extends string>({
+  value,
+  options,
+  onChange,
+  label,
+}: {
+  value: T
+  options: { value: T; label: string }[]
+  onChange: (value: T) => void
+  label: string
+}) {
+  return (
+    <div role="group" aria-label={label} className="inline-flex w-fit rounded-[calc(var(--radius)+3px)] border border-border bg-background p-0.5">
+      {options.map((o) => (
+        <button
+          key={o.value}
+          type="button"
+          aria-pressed={value === o.value}
+          onClick={() => onChange(o.value)}
+          className={cn(
+            "flex items-center rounded-sm px-3 py-1 text-sm font-medium transition-colors",
+            value === o.value ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground",
+          )}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+function StageHeading({ title, children }: { title: string; children?: ReactNode }) {
+  return (
+    <div className="space-y-1">
+      <h2 className="text-lg font-semibold">{title}</h2>
+      {children && <p className="text-sm text-muted-foreground">{children}</p>}
+    </div>
+  )
+}
+
+function Steps({ children }: { children: ReactNode }) {
+  return <ol className="list-decimal space-y-1.5 pl-5 text-sm marker:text-muted-foreground">{children}</ol>
+}
+
+function Code({ children }: { children: ReactNode }) {
+  return <code className="break-all rounded-sm bg-muted px-1.5 py-0.5 font-mono text-xs">{children}</code>
+}
+
+/** The demo's Driver Station, beside the robot's state. */
+function DriveStationLine({ demo }: { demo: DemoNT | null }) {
+  const state = useRobotState()
+  const enabled = state?.enabled === true
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <RobotStatus requireUtility />
+      {demo && (
+        <Button size="sm" variant={enabled ? "destructive" : "default"} className="h-7" onClick={() => demo.setEnabled(!enabled)}>
+          <Power className="h-3.5 w-3.5" />
+          {enabled ? "Disable" : "Enable"}
+        </Button>
+      )}
+    </div>
+  )
+}
+
+/** Download the changed config, then confirm it was deployed again. */
+function RedeployPanel({
+  config,
+  changed,
+  demo,
+  onDeployed,
+}: {
+  config: ConfigData
+  changed: string[]
+  demo: DemoNT | null
+  onDeployed: () => void
+}) {
+  const { toast } = useToast()
+  const [downloaded, setDownloaded] = useState(false)
+  const download = async () => {
+    try {
+      FileSaver.saveAs(await buildZip(config), "swerve-config.zip")
+      setDownloaded(true)
+    } catch (error) {
+      toast({ title: "Couldn't build the config", description: error instanceof Error ? error.message : String(error), variant: "destructive" })
+    }
+  }
+  return (
+    <div className="space-y-3 rounded-md border border-border p-4">
+      <p className="text-sm">
+        Changed: <span className="font-mono text-xs">{changed.join(", ")}</span>
+      </p>
+      <Steps>
+        <li>Download the config.</li>
+        <li>
+          Replace the files in <Code>{CONFIG_DIR}</Code> with it.
+        </li>
+        <li>Deploy again.</li>
+      </Steps>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="outline" className="bg-transparent" onClick={download}>
+          <Download className="h-4 w-4" />
+          Download config
+        </Button>
+        <Button size="sm" disabled={!downloaded && !demo} onClick={onDeployed}>
+          <RefreshCw className="h-4 w-4" />
+          Deployed
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+/** The live tuning of one motor. */
+function TuneStage({
+  mode,
+  demo,
+  onSaved,
+  extra,
+}: {
+  mode: TuneMode
+  demo: DemoNT | null
+  onSaved: (gains: Record<string, number>) => void
+  extra?: ReactNode
+}) {
+  const live = useLive()
+  const t = swerveTopics(live.driveName)
+  const running = useNtValue<boolean>(t.command)
+  const on = useNtValue<boolean>(t[mode].enabled)
+  const state = useRobotState()
+  const ready = state !== null && state.enabled && state.mode === "utility" && !state.eStop
+  const [safety, setSafety] = useState(false)
+  useWidgetView({ showDesired: true, status: Object.fromEntries(MODULE_KEYS.map((m) => [m, on ? "active" : "idle"])) })
+
+  const start = () => {
+    if (!running) live.nt.set(t.command, true)
+    live.nt.set(t.autoalignEnabled, false)
+    live.nt.set(t.drive.inplace, false)
+    live.nt.set(t.drive.velocity, 0)
+    live.nt.set(t.drive.voltageEnabled, false)
+    live.nt.set(t.azimuth.voltageEnabled, false)
+    if (mode === "azimuth") {
+      live.nt.set(t.drive.enabled, false)
+      live.nt.set(t.azimuth.angle, 0)
+    } else live.nt.set(t.azimuth.enabled, false)
+    live.nt.set(t[mode].enabled, true)
+  }
+  const tryStart = () => (live.safetyConfirmed || demo ? start() : setSafety(true))
+  const pause = () => {
+    live.nt.set(t.drive.velocity, 0)
+    live.nt.set(t.drive.inplace, false)
+    live.nt.set(t[mode].enabled, false)
+  }
+  const saveGains = () => {
+    const gains = Object.fromEntries(GAIN_KEYS.map((k) => [k, Number((live.nt.get<number>(t[mode].gain(k)) ?? 0).toPrecision(6))]))
+    live.stopAll()
+    onSaved(gains)
+  }
+
+  return (
+    <div className="space-y-4">
+      <p className="flex items-center gap-2 text-sm text-amber-700 dark:text-amber-400">
+        <CircleAlert className="h-4 w-4 shrink-0" /> Robot on blocks, every wheel clear.
+      </p>
+      <DriveStationLine demo={demo} />
+      <div className="flex flex-wrap items-center gap-2">
+        {on ? (
+          <Button size="sm" variant="outline" className="bg-transparent" onClick={pause}>
+            <Pause className="h-4 w-4" />
+            Pause
+          </Button>
+        ) : (
+          <Button size="sm" disabled={!ready} onClick={tryStart}>
+            <Play className="h-4 w-4" />
+            Start {mode} tuning
+          </Button>
+        )}
+        <Button size="sm" variant="destructive" disabled={!running} onClick={live.stopAll}>
+          <OctagonX className="h-4 w-4" />
+          Stop
+        </Button>
+      </div>
+      <LiveTunerControls mode={mode} />
+      {extra}
+      <Button onClick={saveGains}>
+        <Check className="h-4 w-4" />
+        Keep these gains
+      </Button>
+      <SafetyDialog
+        open={safety}
+        onOpenChange={setSafety}
+        title="Before the modules move"
+        intro="Live tuning sends what you type straight to the motors. Check each of these:"
+        items={ON_BLOCKS_CHECKLIST}
+        confirmLabel="Everything is clear, start"
+        onConfirm={() => {
+          live.setSafetyConfirmed(true)
+          start()
+        }}
+      />
+    </div>
+  )
+}
+
+/** Spin every module in a circle on the blocks, and compare the robot with the widget. */
+function SpinCheck({ answered, onAnswer }: { answered: boolean; onAnswer: (matches: boolean) => void }) {
+  const live = useLive()
+  const t = swerveTopics(live.driveName)
+  const driveOn = useNtValue<boolean>(t.drive.enabled)
+  const inPlace = useNtValue<boolean>(t.drive.inplace)
+  const [mismatch, setMismatch] = useState(false)
+  return (
+    <div className="space-y-2 rounded-md border border-border p-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <span className="text-sm font-medium">Spin test</span>
+        <Button
+          size="sm"
+          className={cn("h-7", inPlace && "bg-transparent")}
+          disabled={!driveOn}
+          variant={inPlace ? "outline" : "default"}
+          onClick={() => {
+            live.nt.set(t.drive.inplace, !inPlace)
+            live.nt.set(t.drive.velocity, inPlace ? 0 : 0.5)
+          }}
+        >
+          <RotateCcw className="h-3.5 w-3.5" />
+          {inPlace ? "Stop" : "Spin in a circle"}
+        </Button>
+        {answered && (
+          <span className="flex items-center gap-1.5 text-sm text-green-700 dark:text-green-400">
+            <CircleCheck className="h-4 w-4" /> Matches
+          </span>
+        )}
+      </div>
+      {inPlace && !answered && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm">Does every real module match the widget?</span>
+          <Button size="sm" className="h-7" onClick={() => onAnswer(true)}>
+            Yes
+          </Button>
+          <Button size="sm" variant="outline" className="h-7 bg-transparent" onClick={() => setMismatch(true)}>
+            No
+          </Button>
+        </div>
+      )}
+      {mismatch && !answered && (
+        <p className="text-sm text-destructive">
+          Click the module that doesn't match to check its location, CAN IDs and inversions.
+        </p>
+      )}
+    </div>
+  )
+}
+
+/** One part of the config, opened from the widget: a module, the physical properties or the swerve drive. */
+function EditPane({
+  selection,
+  config,
+  deployed,
+  problem,
+  demo,
+  onSave,
+  onCancel,
+}: {
+  selection: WidgetSelection
+  config: ConfigData
+  deployed: ConfigData
+  problem: string | null
+  demo: DemoNT | null
+  onSave: (config: ConfigData) => void
+  onCancel: () => void
+}) {
+  const [draft, setDraft] = useState(config)
+  const [confirm, setConfirm] = useState(false)
+  const changed = JSON.stringify(draft) !== JSON.stringify(config)
+  const title =
+    selection === "physical" ? "Physical properties" : selection === "swerve" ? "Swerve drive" : `${MODULE_NAMES[selection]} module`
+
+  return (
+    <div className="space-y-4 rounded-md border border-border p-4">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-base font-semibold">{title}</h3>
+        <Button size="icon" variant="ghost" className="h-7 w-7" onClick={onCancel} aria-label="Cancel">
+          <X className="h-4 w-4" />
+        </Button>
+      </div>
+      {problem && <p className="text-sm text-destructive">{problem}</p>}
+      {selection === "physical" ? (
+        <PhysicalProperties
+          config={draft.physicalproperties}
+          onChange={(updated, picked) => setDraft({ ...draft, physicalproperties: updated, modules: withInversion(draft.modules, picked) })}
+        />
+      ) : selection === "swerve" ? (
+        <div className="space-y-6">
+          <GyroConfig config={draft.swervedrive} onChange={(updated) => setDraft({ ...draft, swervedrive: updated })} />
+          <Separator />
+          <DriveAdvancedSection config={draft.swervedrive} onChange={(updated) => setDraft({ ...draft, swervedrive: updated })} />
+          {demo && <DemoGyroFault demo={demo} />}
+        </div>
+      ) : (
+        <div className="space-y-4">
+          <ModuleConfig
+            moduleName={MODULE_NAMES[selection]}
+            sharedGearing={draft.physicalproperties.gearing}
+            config={draft.modules[selection]}
+            onChange={(updated) => setDraft(withModule(draft, selection, updated))}
+            compact
+          />
+          {demo && <DemoModuleFaults demo={demo} corner={cornerOf(deployed, selection)} />}
+        </div>
+      )}
+      <div className="flex justify-end gap-2 border-t border-border pt-3">
+        <Button variant="outline" className="bg-transparent" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button disabled={!changed} onClick={() => setConfirm(true)}>
+          Save
+        </Button>
+      </div>
+      <AlertDialog open={confirm} onOpenChange={setConfirm}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Do you want to apply it?</AlertDialogTitle>
+            <AlertDialogDescription>
+              You'll download and deploy the project again with this change, and the checks start over.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>No</AlertDialogCancel>
+            <AlertDialogAction onClick={() => onSave(draft)}>Yes, apply it</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  )
+}
+
+// ---- The page ----
+
+export function GuidedSetup() {
+  const [accepted, setAccepted] = useState<boolean | null>(null)
+  const [state, setState] = useState<BetaState | null>(null)
+  const demoRef = useRef<DemoNT | null>(null)
+
+  useEffect(() => {
+    setAccepted(load<string>(DISCLAIMER_KEY) === DISCLAIMER_VERSION)
+    const saved = load<BetaState>(STATE_KEY)
+    setState(saved && saved.v === 3 ? { ...INITIAL, ...saved, progress: { ...EMPTY_PROGRESS, ...saved.progress } } : INITIAL)
+  }, [])
+
+  useEffect(() => {
+    if (state) save(STATE_KEY, state)
+  }, [state])
+
+  if (state && state.demo && !demoRef.current)
+    demoRef.current = new DemoNT(state.demoOps, (demoOps) => setState((s) => (s ? { ...s, demoOps } : s)))
+  const demo = state?.demo ? demoRef.current : null
+  // The demo robot runs while it's shown.
+  useEffect(() => {
+    if (!demo) return
+    demo.start()
+    return () => demo.stop()
+  }, [demo])
+
+  return (
+    <div className="min-h-screen bg-background">
+      <header className="border-b border-border bg-background">
+        <div className="container mx-auto px-4 py-4 md:py-6">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center gap-3">
+              <Image
+                src={withBasePath("/yagsl-logo.png")}
+                alt="YAGSL logo"
+                width={48}
+                height={48}
+                className="h-10 w-10 md:h-12 md:w-12"
+                style={{ imageRendering: "pixelated" }}
+              />
+              <div>
+                <h1 className="flex items-center gap-2 font-pixel text-[11px] leading-relaxed text-primary md:text-sm">
+                  Guided Setup
+                  <span className="rounded-sm bg-primary/15 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider">Beta</span>
+                </h1>
+                <p className="mt-1 font-mono text-[11px] uppercase tracking-widest text-muted-foreground md:text-xs">
+                  Configure, deploy and verify your swerve drive
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="outline" size="sm" className="bg-transparent" asChild>
+                <Link href="/">
+                  <Settings className="h-4 w-4" />
+                  Back to Config
+                </Link>
+              </Button>
+              <Button variant="outline" size="sm" className="bg-transparent" asChild>
+                <a href="https://discord.gg/yass" target="_blank" rel="noopener noreferrer">
+                  <MessageCircle className="h-4 w-4" />
+                  Need Help?
+                </a>
+              </Button>
+              <ThemeToggle />
+            </div>
+          </div>
+        </div>
+      </header>
+      <div className="yass-stripe" aria-hidden />
+      <main className="container mx-auto px-4 py-4 pb-20 md:py-8">
+        {accepted === null || state === null ? (
+          <div className="flex justify-center p-12">
+            <Loader2 className="h-6 w-6 motion-safe:animate-spin" />
+          </div>
+        ) : !accepted ? (
+          <BetaDisclaimer
+            onAccept={() => {
+              save(DISCLAIMER_KEY, DISCLAIMER_VERSION)
+              setAccepted(true)
+              window.scrollTo({ top: 0 })
+            }}
+          />
+        ) : (
+          <DemoContext.Provider value={demo}>
+            <LiveProvider key={state.demo ? `demo-${state.demoRobot}` : "robot"} nt={demo ?? undefined}>
+              <Wizard
+                state={state}
+                setState={setState}
+                demo={demo}
+                restartRobot={(patch) => {
+                  // A new robot, built again from the next deploy.
+                  demoRef.current?.stop()
+                  demoRef.current = null
+                  setState((s) =>
+                    s
+                      ? {
+                          ...s,
+                          ...patch,
+                          deployed: false,
+                          deployedConfig: null,
+                          demoBuiltFrom: null,
+                          demoOps: null,
+                          demoRobot: s.demoRobot + 1,
+                          progress: EMPTY_PROGRESS,
+                        }
+                      : s,
+                  )
+                }}
+                onStartOver={() => {
+                  demoRef.current?.stop()
+                  demoRef.current = null
+                  setState({ ...INITIAL, demoRobot: (state.demoRobot ?? 0) + 1 })
+                  window.scrollTo({ top: 0 })
+                }}
+              />
+            </LiveProvider>
+          </DemoContext.Provider>
+        )}
+      </main>
+      <SiteFooter />
+    </div>
+  )
+}
+
+function Wizard({
+  state,
+  setState,
+  demo,
+  restartRobot,
+  onStartOver,
+}: {
+  state: BetaState
+  setState: React.Dispatch<React.SetStateAction<BetaState | null>>
+  demo: DemoNT | null
+  restartRobot: (patch: Partial<BetaState>) => void
+  onStartOver: () => void
+}) {
+  const { toast } = useToast()
+  const live = useLive()
+  const connected = useConnected()
+  const statesPublished = useNtHas(`/Mechanisms/${live.driveName}/states/current`)
+  const index = stageIndex(state.stage)
+  const stage = STAGES[index]
+  const top = useRef<HTMLDivElement>(null)
+  const [yagslVersion, setYagslVersion] = useState<string | null>(null)
+  const [building, setBuilding] = useState(false)
+  const [view, setView] = useState<WidgetView>({})
+  const [editing, setEditing] = useState<{ selection: WidgetSelection; problem: string | null } | null>(null)
+
+  const update = useCallback((change: (s: BetaState) => BetaState) => setState((s) => (s ? change(s) : s)), [setState])
+  const setConfig = (config: ConfigData) => update((s) => ({ ...s, config }))
+  const progress = (change: (p: Progress) => Progress) => update((s) => ({ ...s, progress: change(s.progress) }))
+
+  useEffect(() => {
+    void examplesVersion().then(setYagslVersion)
+  }, [])
+
+  // After a reload, the demo robot boots again with the deployed config.
+  useEffect(() => {
+    if (demo && state.deployed && !demo.isDeployed()) demo.deploy(state.deployedConfig ?? state.config, state.demoBuiltFrom ?? state.config)
+    // Only on first render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [demo])
+
+  // From Connect on, the live connection is on.
+  useEffect(() => {
+    if (index < stageIndex("connect")) return
+    if (!live.enabled) live.turnOn()
+    // Connect by the team number the project was built for.
+    if (!live.team && state.team) live.setTeam(state.team)
+  }, [index, live, state.team])
+
+  const goTo = (id: StageId) => {
+    const i = stageIndex(id)
+    setEditing(null)
+    update((s) => ({ ...s, stage: id, furthest: Math.max(s.furthest, i) }))
+    const el = top.current
+    if (el && el.getBoundingClientRect().top < 0) el.scrollIntoView({ block: "start" })
+  }
+
+  /** The robot now runs the config: the demo robot boots with it. `change` changes the rest of the state too. */
+  const deploy = (change: (s: BetaState) => BetaState = (s) => s) => {
+    const builtFrom = state.demoBuiltFrom ?? state.config
+    // Outside the state update: a new demo robot reports its random faults, which updates the state itself.
+    if (demo) demo.deploy(state.config, builtFrom)
+    update((s) =>
+      change({
+        ...s,
+        deployed: true,
+        deployedConfig: s.config,
+        deployCount: s.deployCount + 1,
+        demoBuiltFrom: demo ? builtFrom : s.demoBuiltFrom,
+      }),
+    )
+  }
+
+  /** A change saved from the widget's editor: back to Download and deploy, and the checks start over. */
+  const applyEdit = (config: ConfigData) => {
+    setEditing(null)
+    update((s) => ({ ...s, config, downloaded: false, progress: EMPTY_PROGRESS, stage: "project" }))
+    window.scrollTo({ top: 0 })
+  }
+
+  const deployed = state.deployedConfig ?? state.config
+  const changed = changedFiles(state)
+  const p = state.progress
+  const allPassed = (results: Partial<Record<ModuleName, CheckResult>>) => MODULE_KEYS.every((m) => results[m] === "pass")
+
+  const canContinue: Record<StageId, boolean> = {
+    physical: true,
+    frontleft: moduleEncoderError(state.config.modules.frontleft) === null,
+    frontright: moduleEncoderError(state.config.modules.frontright) === null,
+    backleft: moduleEncoderError(state.config.modules.backleft) === null,
+    backright: moduleEncoderError(state.config.modules.backright) === null,
+    swerve: true,
+    project: state.deployed && changed.length === 0,
+    connect: connected && statesPublished,
+    rotate: allPassed(p.rotate),
+    wheels: allPassed(p.wheels),
+    "gyro-check": p.gyro === "pass",
+    offsets: p.offsetsRecorded,
+    "offsets-deploy": changed.length === 0 && allPassed(p.aligned),
+    "tune-azimuth": p.azimuthTuned,
+    "tune-drive": p.driveTuned && p.spinMatches,
+    finish: false,
+  }
+
+  const next = () => {
+    if (index < STAGES.length - 1) goTo(STAGES[index + 1].id)
+  }
+
+  const downloadProject = async () => {
+    setBuilding(true)
+    try {
+      const blob = await buildProject(state.config, state.framework, state.team)
+      FileSaver.saveAs(blob, `${projectName(state.team)}.zip`)
+      update((s) => ({ ...s, downloaded: true }))
+    } catch (error) {
+      toast({ title: "Couldn't build the project", description: error instanceof Error ? error.message : String(error), variant: "destructive" })
+    } finally {
+      setBuilding(false)
+    }
+  }
+
+  const upload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    event.target.value = ""
+    if (!file) return
+    try {
+      setConfig(await uploadZip(file))
+      toast({ title: `Loaded ${file.name}` })
+    } catch (error) {
+      toast({ title: "Error", description: error instanceof Error ? error.message : String(error), variant: "destructive" })
+    }
+  }
+
+  const onFix = (selection: WidgetSelection, problem: string) => {
+    setEditing({ selection, problem })
+  }
+
+  // Config stages stay mounted, so the module type picked is remembered, as on the main page.
+  const configStage = (id: StageId, content: ReactNode) => (
+    <div key={id} className={cn(state.stage !== id && "hidden")}>
+      {content}
+    </div>
+  )
+
+  let body: ReactNode = null
+  switch (state.stage) {
+    case "project":
+      body = (
+        <div className="space-y-6">
+          <StageHeading title="Create project">
+            The YAGSL {yagslVersion ? `${yagslVersion} ` : ""}example with your config, ready to deploy.
+          </StageHeading>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-2">
+              <Label htmlFor="beta-team">Team number</Label>
+              <Input
+                id="beta-team"
+                inputMode="numeric"
+                className="w-32"
+                placeholder="9658"
+                value={state.team}
+                onChange={(e) => update((s) => ({ ...s, team: e.target.value.replace(/\D/g, "").slice(0, 5) }))}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label>Command framework</Label>
+              <Segmented label="Command framework" value={state.framework} options={FRAMEWORKS} onChange={(framework) => update((s) => ({ ...s, framework }))} />
+            </div>
+            <div className="space-y-2">
+              <Label>Robot</Label>
+              <Segmented
+                label="Robot"
+                value={state.demo ? "demo" : "robot"}
+                options={[
+                  { value: "robot", label: "My robot" },
+                  { value: "demo", label: "Demo robot" },
+                ]}
+                onChange={(v) => restartRobot({ demo: v === "demo" })}
+              />
+            </div>
+          </div>
+          <Button onClick={downloadProject} disabled={building || !/^\d{1,5}$/.test(state.team)}>
+            {building ? <Loader2 className="h-4 w-4 motion-safe:animate-spin" /> : <Download className="h-4 w-4" />}
+            Create project
+          </Button>
+          {(state.downloaded || demo) && (
+            <div className="space-y-3 border-t border-border pt-4">
+              <Steps>
+                <li>Unzip {projectName(state.team)}.zip and open the folder in WPILib VS Code.</li>
+                <li>Put the robot on blocks, every wheel off the floor.</li>
+                <li>Connect to the robot and run WPILib: Deploy Robot Code.</li>
+              </Steps>
+              <Button
+                variant="outline"
+                className="bg-transparent"
+                onClick={() => {
+                  deploy((s) => ({ ...s, progress: EMPTY_PROGRESS }))
+                  next()
+                }}
+              >
+                <CircleCheck className="h-4 w-4" />
+                Robot project has been deployed
+              </Button>
+            </div>
+          )}
+        </div>
+      )
+      break
+    case "connect":
+      body = (
+        <div className="space-y-4">
+          <StageHeading title="Connect">Keep the robot disabled for the checks.</StageHeading>
+          {demo ? (
+            <p className="flex items-center gap-2 text-sm text-green-700 dark:text-green-400">
+              <CircleCheck className="h-4 w-4" /> Connected to the demo robot.
+            </p>
+          ) : (
+            <LiveConnectionCard real />
+          )}
+          {connected && !statesPublished && (
+            <p className="text-sm text-amber-700 dark:text-amber-400">Waiting for /Mechanisms/{live.driveName}/states/current.</p>
+          )}
+        </div>
+      )
+      break
+    case "rotate":
+      body = (
+        <div className="space-y-4">
+          <StageHeading title="Turn each module">One full turn counterclockwise by hand, seen from above, one corner at a time.</StageHeading>
+          <RotateCheck
+            deployed={deployed}
+            results={p.rotate}
+            resetKey={state.deployCount}
+            demo={demo ?? undefined}
+            onResult={(c) => progress((pr) => ({ ...pr, rotate: { ...pr.rotate, [c]: "pass" } }))}
+            onFix={onFix}
+          />
+        </div>
+      )
+      break
+    case "wheels":
+      body = (
+        <div className="space-y-4">
+          <StageHeading title="Roll each wheel">Wheels pointing forward, bevel gears left. Roll each one forward by hand.</StageHeading>
+          <WheelCheck
+            deployed={deployed}
+            results={p.wheels}
+            resetKey={state.deployCount}
+            demo={demo ?? undefined}
+            onResult={(c) => progress((pr) => ({ ...pr, wheels: { ...pr.wheels, [c]: "pass" } }))}
+            onFix={onFix}
+          />
+        </div>
+      )
+      break
+    case "gyro-check":
+      body = (
+        <div className="space-y-4">
+          <StageHeading title="Rotate the robot">A quarter turn counterclockwise, seen from above.</StageHeading>
+          <GyroCheck
+            deployed={deployed}
+            result={p.gyro}
+            resetKey={state.deployCount}
+            demo={demo ?? undefined}
+            onResult={() => progress((pr) => ({ ...pr, gyro: "pass" }))}
+            onFix={onFix}
+          />
+        </div>
+      )
+      break
+    case "offsets":
+      body = (
+        <div className="space-y-4">
+          <StageHeading title="Record offsets">Point every wheel forward, bevel gear on the left, then record.</StageHeading>
+          <div className="max-w-xs">
+            <SwerveAlignAnimation />
+          </div>
+          <OffsetsCheck
+            deployed={deployed}
+            config={state.config}
+            recorded={p.offsetsRecorded}
+            demo={demo ?? undefined}
+            onRecord={(offsets) =>
+              update((s) => ({
+                ...s,
+                config: {
+                  ...s.config,
+                  modules: Object.fromEntries(
+                    MODULE_KEYS.map((m) => [m, { ...s.config.modules[m], absoluteEncoderOffset: offsets[m] ?? s.config.modules[m].absoluteEncoderOffset }]),
+                  ) as ConfigData["modules"],
+                },
+                progress: { ...s.progress, offsetsRecorded: true, aligned: {} },
+              }))
+            }
+          />
+        </div>
+      )
+      break
+    case "offsets-deploy":
+      body = (
+        <div className="space-y-4">
+          <StageHeading title="Deploy offsets">Deploy, then with the wheels still forward every module should read about 0°.</StageHeading>
+          {changed.length > 0 ? (
+            <RedeployPanel config={state.config} changed={changed} demo={demo} onDeployed={() => deploy((s) => ({ ...s, progress: { ...s.progress, aligned: {} } }))} />
+          ) : (
+            <AlignCheck
+              deployed={deployed}
+              results={p.aligned}
+              demo={demo ?? undefined}
+              onResult={(m) => progress((pr) => ({ ...pr, aligned: { ...pr.aligned, [m]: "pass" } }))}
+              onRecordAgain={() => goTo("offsets")}
+            />
+          )}
+        </div>
+      )
+      break
+    case "tune-azimuth":
+      body = (
+        <div className="space-y-4">
+          <StageHeading title="Tune the azimuth">Step between 0° and 15°. Raise p until it overshoots, add d until it doesn't. Or press Auto.</StageHeading>
+          <TuneStage
+            mode="azimuth"
+            demo={demo}
+            onSaved={(gains) =>
+              update((s) => ({
+                ...s,
+                config: { ...s.config, pidfproperties: { ...s.config.pidfproperties, angle: gains as ConfigData["pidfproperties"]["angle"] } },
+                progress: { ...s.progress, azimuthTuned: true },
+              }))
+            }
+          />
+        </div>
+      )
+      break
+    case "tune-drive":
+      body = (
+        <div className="space-y-4">
+          <StageHeading title="Tune the drive">Raise feedforward v until the speed settles on the setpoint, then add p. Or press Auto.</StageHeading>
+          <TuneStage
+            mode="drive"
+            demo={demo}
+            extra={<SpinCheck answered={p.spinMatches} onAnswer={(matches) => progress((pr) => ({ ...pr, spinMatches: matches }))} />}
+            onSaved={(gains) =>
+              update((s) => ({
+                ...s,
+                config: { ...s.config, pidfproperties: { ...s.config.pidfproperties, drive: gains as ConfigData["pidfproperties"]["drive"] } },
+                progress: { ...s.progress, driveTuned: true },
+              }))
+            }
+          />
+        </div>
+      )
+      break
+    case "finish":
+      body = (
+        <div className="space-y-4">
+          <StageHeading title="Save and finish">Deploy the config with your offsets and gains.</StageHeading>
+          {changed.length > 0 ? (
+            <RedeployPanel config={state.config} changed={changed} demo={demo} onDeployed={() => deploy()} />
+          ) : (
+            <div className="space-y-3 rounded-md border border-green-600/40 bg-green-600/5 p-4">
+              <p className="flex items-center gap-2 font-semibold text-green-700 dark:text-green-400">
+                <CircleCheck className="h-5 w-5" /> Verified and tuned.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Button asChild>
+                  <Link href="/guide#field">
+                    Verify on the field
+                    <ArrowRight className="h-4 w-4" />
+                  </Link>
+                </Button>
+                <Button variant="outline" className="bg-transparent" onClick={async () => FileSaver.saveAs(await buildZip(state.config), "swerve-config.zip")}>
+                  <Download className="h-4 w-4" />
+                  Download config
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+      )
+      break
+  }
+
+  const live_ = index >= stageIndex("connect") && connected
+  // While configuring: the module being filled in is highlighted, the ones already filled in are green.
+  const configStatus = Object.fromEntries(
+    MODULE_KEYS.map((m) => [m, state.stage === m ? "active" : stageIndex(m) < state.furthest || index >= stageIndex("project") ? "pass" : "idle"]),
+  ) as Partial<Record<ModuleName, "idle" | "active" | "pass">>
+  const nav = (
+    <div className="flex items-center justify-between gap-4">
+      <Button variant="outline" className="flex-1 bg-transparent md:flex-none" disabled={index === 0} onClick={() => goTo(STAGES[index - 1].id)}>
+        <ChevronLeft className="h-4 w-4" />
+        Back
+      </Button>
+      {stage.id !== "finish" && (
+        <Button className="flex-1 md:flex-none" disabled={!canContinue[stage.id]} onClick={next}>
+          Next
+          <ChevronRight className="h-4 w-4" />
+        </Button>
+      )}
+    </div>
+  )
+
+  const content = (
+    <>
+      {configStage(
+        "physical",
+        <div className="space-y-6">
+          <div className="flex justify-end">
+            <Button variant="ghost" size="sm" asChild>
+              <label className="cursor-pointer">
+                <Upload className="h-4 w-4" />
+                Load a config zip
+                <input type="file" accept=".zip" onChange={upload} className="hidden" />
+              </label>
+            </Button>
+          </div>
+          <PhysicalProperties
+            config={state.config.physicalproperties}
+            onChange={(updated, picked) => setConfig({ ...state.config, physicalproperties: updated, modules: withInversion(state.config.modules, picked) })}
+          />
+        </div>,
+      )}
+      {MODULE_KEYS.map((name) =>
+        configStage(
+          name,
+          <div className="space-y-4">
+            <StageHeading title={`${MODULE_NAMES[name]} module`} />
+            <ModuleConfig
+              moduleName={MODULE_NAMES[name]}
+              sharedGearing={state.config.physicalproperties.gearing}
+              config={state.config.modules[name]}
+              onChange={(updated) => setConfig(withModule(state.config, name, updated))}
+              compact
+            />
+          </div>,
+        ),
+      )}
+      {configStage(
+        "swerve",
+        <div className="space-y-6">
+          <GyroConfig config={state.config.swervedrive} onChange={(updated) => setConfig({ ...state.config, swervedrive: updated })} />
+          <Collapsible>
+            <CollapsibleTrigger className="group flex w-full items-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground">
+              <ChevronRight className="h-4 w-4 transition-transform group-data-[state=open]:rotate-90" aria-hidden="true" />
+              Advanced
+            </CollapsibleTrigger>
+            <CollapsibleContent className="mt-4 space-y-6">
+              <DriveAdvancedSection config={state.config.swervedrive} onChange={(updated) => setConfig({ ...state.config, swervedrive: updated })} />
+              <Separator />
+              <PIDFProperties config={state.config.pidfproperties} onChange={(updated) => setConfig({ ...state.config, pidfproperties: updated })} />
+            </CollapsibleContent>
+          </Collapsible>
+        </div>,
+      )}
+      {body}
+      {editing && live_ && (
+        <div className="mt-6">
+          <EditPane
+            key={`${editing.selection}-${editing.problem}`}
+            selection={editing.selection}
+            config={state.config}
+            deployed={deployed}
+            problem={editing.problem}
+            demo={demo}
+            onSave={applyEdit}
+            onCancel={() => setEditing(null)}
+          />
+        </div>
+      )}
+    </>
+  )
+
+  return (
+    <div ref={top} className="scroll-mt-4 space-y-4">
+      <nav aria-label="Progress" className="space-y-2">
+        <ol className="grid grid-cols-4 gap-2">
+          {GROUPS.map((group) => {
+            const stages = STAGES.filter((s) => s.group === group)
+            const done = stages.filter((s) => stageIndex(s.id) < index).length
+            return (
+              <li key={group} className="space-y-1">
+                <div className="h-1 overflow-hidden rounded-full bg-muted">
+                  <div className="h-full bg-primary transition-all" style={{ width: `${(done / stages.length) * 100}%` }} />
+                </div>
+                <p className={cn("font-mono text-[11px] uppercase tracking-wider", group === stage.group ? "text-primary" : "text-muted-foreground")}>
+                  {group}
+                </p>
+              </li>
+            )
+          })}
+        </ol>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              className="rounded-sm border border-border bg-background px-2 py-1 text-sm"
+              value={state.stage}
+              onChange={(e) => goTo(e.target.value as StageId)}
+              aria-label="Go to a step"
+            >
+              {STAGES.map((s, i) => (
+                <option key={s.id} value={s.id} disabled={i > state.furthest}>
+                  {i + 1}. {s.title}
+                </option>
+              ))}
+            </select>
+            {demo && (
+              <span className="flex items-center gap-1 rounded-sm bg-primary/15 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-primary">
+                <FlaskConical className="h-3 w-3" /> Demo robot
+              </span>
+            )}
+          </div>
+          <Button variant="ghost" size="sm" onClick={onStartOver}>
+            <RotateCcw className="h-4 w-4" />
+            Start over
+          </Button>
+        </div>
+      </nav>
+
+      <Card className="overflow-hidden p-0">
+        <WidgetViewContext.Provider value={setView}>
+          {/* On a wide screen, two panes the height of the window, each scrolling on its own. */}
+          <div className="grid lg:h-[calc(100dvh-13rem)] lg:min-h-[560px] lg:grid-cols-2">
+            <aside className="flex justify-center p-4 md:p-6 lg:min-h-0 lg:items-start lg:overflow-y-auto lg:border-r lg:border-border">
+              {live_ ? (
+                <LiveSwerveWidget
+                  config={deployed}
+                  {...view}
+                  selected={editing?.selection ?? null}
+                  onSelect={(selection) => setEditing((e) => (e?.selection === selection ? null : { selection, problem: null }))}
+                />
+              ) : (
+                <SwerveWidget
+                  config={state.config}
+                  status={configStatus}
+                  selected={index < stageIndex("project") ? (state.stage as WidgetSelection) : null}
+                  onSelect={(selection) => goTo(SELECTION_STAGE[selection])}
+                />
+              )}
+            </aside>
+            <div className="min-w-0 lg:flex lg:min-h-0 lg:flex-col">
+              <div className="p-4 md:p-6 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">{content}</div>
+              <div className="border-t border-border bg-card px-4 py-3 md:px-6">{nav}</div>
+            </div>
+          </div>
+        </WidgetViewContext.Provider>
+      </Card>
+    </div>
+  )
+}

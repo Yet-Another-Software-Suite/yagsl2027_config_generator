@@ -55,60 +55,32 @@ export async function generateZip(config: ConfigData) {
   FileSaver.saveAs(await buildZip(config), CONFIG_ZIP_NAME)
 }
 
-/** Builds the config zip, without saving it. */
-export async function buildZip(config: ConfigData): Promise<Blob> {
+/** The config's files, by their path in deploy/swerve, in the order CONFIG_FILES lists them. */
+export function configFiles(config: ConfigData): Record<string, string> {
   const encoderErrors = moduleEncoderErrors(config.modules)
   if (encoderErrors.length > 0) {
     throw new Error(encoderErrors.join(" "))
   }
+  const json = (schema: string, value: object) =>
+    JSON.stringify({ $schema: `${SCHEMA_BASE_URL}/${schema}.json`, ...value }, null, 2)
+  const pidf = json("pidfproperties", config.pidfproperties)
+  return {
+    "swervedrive.json": json("swervedrive", config.swervedrive),
+    "modules/frontleft.json": json("module", cleanModuleForExport(config.modules.frontleft)),
+    "modules/frontright.json": json("module", cleanModuleForExport(config.modules.frontright)),
+    "modules/backleft.json": json("module", cleanModuleForExport(config.modules.backleft)),
+    "modules/backright.json": json("module", cleanModuleForExport(config.modules.backright)),
+    "modules/physicalproperties.json": json("physicalproperties", config.physicalproperties),
+    "modules/pidfproperties.json": pidf,
+    // Simulated robots use a separate PIDF file; clone the real one as a starting point
+    "modules/pidfproperties_sim.json": pidf,
+  }
+}
+
+/** Builds the config zip, without saving it. */
+export async function buildZip(config: ConfigData): Promise<Blob> {
   const zip = new JSZip()
-
-  const swervedriveWithSchema = {
-    $schema: `${SCHEMA_BASE_URL}/swervedrive.json`,
-    ...config.swervedrive,
-  }
-  zip.file("swervedrive.json", JSON.stringify(swervedriveWithSchema, null, 2))
-
-  // Add modules folder
-  const modulesFolder = zip.folder("modules")
-  if (!modulesFolder) throw new Error("Failed to create modules folder")
-
-  const frontleftWithSchema = {
-    $schema: `${SCHEMA_BASE_URL}/module.json`,
-    ...cleanModuleForExport(config.modules.frontleft),
-  }
-  const frontrightWithSchema = {
-    $schema: `${SCHEMA_BASE_URL}/module.json`,
-    ...cleanModuleForExport(config.modules.frontright),
-  }
-  const backleftWithSchema = {
-    $schema: `${SCHEMA_BASE_URL}/module.json`,
-    ...cleanModuleForExport(config.modules.backleft),
-  }
-  const backrightWithSchema = {
-    $schema: `${SCHEMA_BASE_URL}/module.json`,
-    ...cleanModuleForExport(config.modules.backright),
-  }
-
-  modulesFolder.file("frontleft.json", JSON.stringify(frontleftWithSchema, null, 2))
-  modulesFolder.file("frontright.json", JSON.stringify(frontrightWithSchema, null, 2))
-  modulesFolder.file("backleft.json", JSON.stringify(backleftWithSchema, null, 2))
-  modulesFolder.file("backright.json", JSON.stringify(backrightWithSchema, null, 2))
-
-  const physicalpropertiesWithSchema = {
-    $schema: `${SCHEMA_BASE_URL}/physicalproperties.json`,
-    ...config.physicalproperties,
-  }
-  const pidfpropertiesWithSchema = {
-    $schema: `${SCHEMA_BASE_URL}/pidfproperties.json`,
-    ...config.pidfproperties,
-  }
-
-  modulesFolder.file("physicalproperties.json", JSON.stringify(physicalpropertiesWithSchema, null, 2))
-  modulesFolder.file("pidfproperties.json", JSON.stringify(pidfpropertiesWithSchema, null, 2))
-  // Simulated robots use a separate PIDF file; clone the real one as a starting point
-  modulesFolder.file("pidfproperties_sim.json", JSON.stringify(pidfpropertiesWithSchema, null, 2))
-
+  for (const [path, text] of Object.entries(configFiles(config))) zip.file(path, text)
   return zip.generateAsync({ type: "blob" })
 }
 

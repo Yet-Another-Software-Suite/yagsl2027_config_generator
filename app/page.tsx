@@ -9,7 +9,7 @@ import Image from "next/image"
 import { Card } from "@/components/ui/card"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Button } from "@/components/ui/button"
-import { Upload, Download, ChevronLeft, ChevronRight, BookOpen, MessageCircle, Check } from "lucide-react"
+import { Upload, Download, ChevronLeft, ChevronRight, BookOpen, MessageCircle, Check, FlaskConical } from "lucide-react"
 import FileSaver from "file-saver"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { GyroConfig } from "@/components/gyro-config"
@@ -28,10 +28,7 @@ import { ConfigPrintView } from "@/components/config-print-view"
 import { withBasePath } from "@/lib/base-path"
 import { SiteFooter } from "@/components/site-footer"
 import type { ConfigData, ModuleConfigData } from "@/lib/types"
-import { withMotorDefaults } from "@/lib/default-gains"
-import { type ModuleInversion, findModuleType, moduleInversion } from "@/lib/module-presets"
-
-const MODULE_NAMES = { frontleft: "Front Left", frontright: "Front Right", backleft: "Back Left", backright: "Back Right" }
+import { DEFAULT_CONFIG, MODULE_NAMES, type ModuleName, withInversion, withModule } from "@/lib/config-state"
 
 const TAB_NAMES: Record<Tab, string> = { properties: "Properties", gyro: "Gyro", ...MODULE_NAMES, pidf: "PID/FF" }
 
@@ -43,124 +40,14 @@ const SAVED_MS = 900
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-/** Every module with the picked module type and configuration's inversions; unchanged when nothing was picked. */
-function withInversion(modules: ConfigData["modules"], picked: ModuleInversion | undefined): ConfigData["modules"] {
-  // Only picking a module type sets the inversions; other changes to the properties leave them alone.
-  if (!picked) return modules
-  // An inversion the module type doesn't give is turned off.
-  const inversion = picked
-  const set = (module: ModuleConfigData) => ({
-    ...module,
-    inverted: {
-      ...module.inverted,
-      angle: inversion.angleMotor ?? false,
-      drive: inversion.driveMotor ?? false,
-    },
-    absoluteEncoderInverted: inversion.absoluteEncoder ?? false,
-  })
-  return {
-    frontleft: set(modules.frontleft),
-    frontright: set(modules.frontright),
-    backleft: set(modules.backleft),
-    backright: set(modules.backright),
-  }
-}
-
-/** The drive or angle motor type most of the modules use (three of the four), if there is one. */
-function majorityMotorType(modules: ConfigData["modules"], side: "drive" | "angle"): string | undefined {
-  const counts = new Map<string, number>()
-  for (const module of Object.values(modules)) {
-    counts.set(module[side].type, (counts.get(module[side].type) ?? 0) + 1)
-  }
-  return [...counts].find(([, count]) => count > Object.keys(modules).length / 2)?.[0]
-}
-
-// The form starts with an SDS MK4i L2.
-const DEFAULT_MODULE_TYPE = findModuleType("sds-mk4i")!
-const DEFAULT_MODULE_CONFIGURATION = DEFAULT_MODULE_TYPE.configurations.find((c) => c.id === "l2")!
-const DEFAULT_INVERSION = moduleInversion(DEFAULT_MODULE_TYPE, DEFAULT_MODULE_CONFIGURATION)
-
 export default function Home() {
   const { toast } = useToast()
   const router = useRouter()
   const [activeTab, setActiveTab] = useState("properties")
 
-  const [config, setConfig] = useState<ConfigData>({
-    swervedrive: {
-      gyro: {
-        type: "pigeon2_can",
-        id: 0,
-        canbus: "",
-      },
-      gyroAxis: "yaw",
-      gyroInvert: false,
-      modules: ["frontleft.json", "frontright.json", "backleft.json", "backright.json"],
-    },
-    modules: {
-      frontleft: {
-        drive: { type: "sparkmax_neo", id: 1, canbus: "" },
-        angle: { type: "sparkmax_neo", id: 2, canbus: "" },
-        inverted: { drive: DEFAULT_INVERSION.driveMotor ?? false, angle: DEFAULT_INVERSION.angleMotor ?? false },
-        absoluteEncoder: { type: "cancoder_can", id: 3, channel: 0, canbus: "" },
-        absoluteEncoderOffset: 0,
-        absoluteEncoderInverted: DEFAULT_INVERSION.absoluteEncoder ?? false,
-        location: { front: 10, left: 10 },
-      },
-      frontright: {
-        drive: { type: "sparkmax_neo", id: 4, canbus: "" },
-        angle: { type: "sparkmax_neo", id: 5, canbus: "" },
-        inverted: { drive: DEFAULT_INVERSION.driveMotor ?? false, angle: DEFAULT_INVERSION.angleMotor ?? false },
-        absoluteEncoder: { type: "cancoder_can", id: 6, channel: 0, canbus: "" },
-        absoluteEncoderOffset: 0,
-        absoluteEncoderInverted: DEFAULT_INVERSION.absoluteEncoder ?? false,
-        location: { front: 10, left: -10 },
-      },
-      backleft: {
-        drive: { type: "sparkmax_neo", id: 7, canbus: "" },
-        angle: { type: "sparkmax_neo", id: 8, canbus: "" },
-        inverted: { drive: DEFAULT_INVERSION.driveMotor ?? false, angle: DEFAULT_INVERSION.angleMotor ?? false },
-        absoluteEncoder: { type: "cancoder_can", id: 9, channel: 0, canbus: "" },
-        absoluteEncoderOffset: 0,
-        absoluteEncoderInverted: DEFAULT_INVERSION.absoluteEncoder ?? false,
-        location: { front: -10, left: 10 },
-      },
-      backright: {
-        drive: { type: "sparkmax_neo", id: 10, canbus: "" },
-        angle: { type: "sparkmax_neo", id: 11, canbus: "" },
-        inverted: { drive: DEFAULT_INVERSION.driveMotor ?? false, angle: DEFAULT_INVERSION.angleMotor ?? false },
-        absoluteEncoder: { type: "cancoder_can", id: 12, channel: 0, canbus: "" },
-        absoluteEncoderOffset: 0,
-        absoluteEncoderInverted: DEFAULT_INVERSION.absoluteEncoder ?? false,
-        location: { front: -10, left: -10 },
-      },
-    },
-    physicalproperties: {
-      gearing: {
-        drive: { gearRatio: DEFAULT_MODULE_CONFIGURATION.driveGearRatio, diameter: DEFAULT_MODULE_TYPE.wheelDiameter },
-        angle: { gearRatio: DEFAULT_MODULE_TYPE.angleGearRatio },
-      },
-    },
-    // The default PID gains for the default sparkmax_neo modules (lib/default-gains.ts).
-    pidfproperties: {
-      drive: { p: 1, i: 0, d: 0 },
-      angle: { p: 40, i: 0, d: 0.3 },
-    },
-  })
+  const [config, setConfig] = useState<ConfigData>(DEFAULT_CONFIG)
 
-  // Update one module. The PID gains are shared by every module, so they switch to a motor's defaults only once most
-  // modules (three of the four) use that motor, and not if the user has already typed their own.
-  const updateModule = (name: keyof ConfigData["modules"], updated: ModuleConfigData) => {
-    const modules = { ...config.modules, [name]: updated }
-    let pidfproperties = config.pidfproperties
-    for (const side of ["drive", "angle"] as const) {
-      const before = majorityMotorType(config.modules, side)
-      const after = majorityMotorType(modules, side)
-      if (after && after !== before) {
-        pidfproperties = withMotorDefaults(pidfproperties, side, after)
-      }
-    }
-    setConfig({ ...config, modules, pidfproperties })
-  }
+  const updateModule = (name: ModuleName, updated: ModuleConfigData) => setConfig(withModule(config, name, updated))
 
   // Tabs that a change made somewhere else just changed, such as the module tabs when picking a module type sets their
   // inversions, or PID/FF when most modules switch motors. They get a dot for a moment, so the change isn't missed.
@@ -473,6 +360,30 @@ export default function Home() {
             </ul>
           </DialogContent>
         </Dialog>
+
+        <div className="no-print mt-6 flex flex-col gap-3 rounded-lg border-2 border-dashed border-primary/40 bg-primary/5 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-3">
+            <FlaskConical className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
+            <div className="space-y-1">
+              <p className="text-sm font-semibold">
+                Try the beta: Guided Setup{" "}
+                <span className="ml-1 rounded-sm bg-primary/15 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-primary">
+                  Beta
+                </span>
+              </p>
+              <p className="text-sm text-muted-foreground">
+                Answer one question at a time, download a whole robot project, then check every module and tune it
+                with your robot, live from this site.
+              </p>
+            </div>
+          </div>
+          <Button className="shrink-0" asChild>
+            <Link href="/beta">
+              <FlaskConical className="h-4 w-4" />
+              Try the beta
+            </Link>
+          </Button>
+        </div>
 
         <div className="hidden print:block">
           <ConfigPrintView config={config} />

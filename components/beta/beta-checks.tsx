@@ -1,0 +1,594 @@
+"use client"
+
+// Guided Setup's hand checks, a verifier: with the robot disabled, turn each module, roll each wheel and rotate the
+// robot, and check the readings. They go corner by corner, so they can tell which module the robot code thinks moved:
+// a different module means a location in the config is wrong, and a different module's encoder means the absolute
+// encoders' CAN IDs are swapped. When something is wrong, a check says what, and opens the part of the config that
+// sets it (the same editor as clicking that part of the swerve widget). The checks never change the config themselves.
+//
+// `deployed` is the config the robot is running, which decides what the robot code reads. Each check also sets what
+// the swerve widget beside the steps shows (useWidgetView).
+
+import { useEffect, useMemo, useState, type ReactNode } from "react"
+import { ArrowLeft, Circle, CircleAlert, CircleCheck, CircleDot, Hand, Pencil, RotateCcw } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { cn } from "@/lib/utils"
+import type { ConfigData } from "@/lib/types"
+import { MODULE_KEYS, MODULE_NAMES, type ModuleName } from "@/lib/config-state"
+import { decodeModuleStates, decodeRotation2d, useTravel, wrapDegrees } from "@/lib/beta-telemetry"
+import { angleRatio, cornerOf, type Corner, type DemoNT } from "@/lib/demo-nt"
+import { useLive, useNtValue, useRobotState } from "@/components/live/live-context"
+import { moduleOrder, useWidgetView, type ModuleStatus, type WidgetSelection } from "@/components/beta/swerve-widget"
+
+export type CheckResult = "pass"
+
+/** Where in the config something is set: a module, the physical properties or the swerve drive (gyro). */
+export type FixStage = WidgetSelection
+
+/** Open the part of the config that sets what's wrong. */
+export type OnFix = (stage: FixStage, problem: string) => void
+
+const CORNERS: Corner[] = MODULE_KEYS
+const CORNER_NAMES: Record<Corner, string> = {
+  frontleft: "Front left",
+  frontright: "Front right",
+  backleft: "Back left",
+  backright: "Back right",
+}
+const STAGE_NAMES: Record<FixStage, string> = {
+  ...Object.fromEntries(MODULE_KEYS.map((m) => [m, `${MODULE_NAMES[m]} module`])),
+  swerve: "Swerve drive",
+  physical: "Physical properties",
+} as Record<FixStage, string>
+
+/** The module a config puts in a corner, or null if it puts none or more than one there. */
+function moduleAt(config: ConfigData, corner: Corner): ModuleName | null {
+  const here = MODULE_KEYS.filter((m) => cornerOf(config, m) === corner)
+  return here.length === 1 ? here[0] : null
+}
+
+function topicsFor(driveName: string, module: ModuleName) {
+  const base = `/Mechanisms/${driveName}/modules/${module}`
+  return {
+    motor: `${base}/azimuth/mechanism/position`,
+    encoder: `${base}/encoder`,
+    drive: `${base}/drive/measurement/position`,
+  }
+}
+
+/**
+ * The index of the largest absolute value at or above `min`, or -1. Modules in `skip` are left out: ones an earlier
+ * corner already found, which may still be moving from that check.
+ */
+function biggest(values: (number | undefined)[], min: number, skip: ModuleName[] = []) {
+  let best = -1
+  values.forEach((v, i) => {
+    if (skip.includes(MODULE_KEYS[i])) return
+    if (v !== undefined && Math.abs(v) >= min && (best < 0 || Math.abs(v) > Math.abs(values[best]!))) best = i
+  })
+  return best
+}
+
+/** The modules each passed corner found, kept while the page is open. */
+function useClaimed() {
+  const [claimed, setClaimed] = useState<Partial<Record<Corner, ModuleName>>>({})
+  const claim = (corner: Corner, module: ModuleName | null) => {
+    if (module && claimed[corner] !== module) setClaimed((c) => ({ ...c, [corner]: module }))
+  }
+  const others = (corner: Corner) => CORNERS.filter((c) => c !== corner).flatMap((c) => (claimed[c] ? [claimed[c]!] : []))
+  return { claim, others }
+}
+
+/** Widget colors: passed corners green, the open one highlighted, a problem red. */
+function cornerStatuses(deployed: ConfigData, results: Partial<Record<Corner, CheckResult>>, active?: Corner, problem = false) {
+  const status: Partial<Record<ModuleName, ModuleStatus>> = {}
+  for (const corner of CORNERS) {
+    const module = moduleAt(deployed, corner)
+    if (!module) continue
+    status[module] = results[corner] === "pass" ? "pass" : corner === active ? (problem ? "fail" : "active") : "idle"
+  }
+  return status
+}
+
+/** Turning modules by hand needs the robot disabled. */
+function DisabledNotice() {
+  const state = useRobotState()
+  if (!state?.enabled) return null
+  return (
+    <p className="flex items-center gap-2 text-sm text-amber-700 dark:text-amber-400">
+      <CircleAlert className="h-4 w-4" /> Disable the robot before turning anything by hand.
+    </p>
+  )
+}
+
+function Value({ label, value, unit, digits = 0 }: { label: string; value: number | undefined; unit: string; digits?: number }) {
+  return (
+    <span className="whitespace-nowrap font-mono text-xs text-muted-foreground">
+      {label}{" "}
+      <span className="text-foreground">{value === undefined ? "--" : `${value >= 0 ? "+" : ""}${value.toFixed(digits)}${unit}`}</span>
+    </span>
+  )
+}
+
+/** One test in a list: an icon for how it went, its name and readings, and when open, what to do or what's wrong. */
+function TestRow({
+  title,
+  state,
+  values,
+  children,
+}: {
+  title: string
+  state: "pending" | "active" | "pass" | "problem"
+  values?: ReactNode
+  children?: ReactNode
+}) {
+  const Icon = state === "pass" ? CircleCheck : state === "problem" ? CircleAlert : state === "active" ? CircleDot : Circle
+  return (
+    <li className={cn("px-3 py-2.5", (state === "active" || state === "problem") && "bg-muted/40")}>
+      <div className="flex items-center gap-3">
+        <Icon
+          className={cn(
+            "h-4 w-4 shrink-0",
+            state === "pass" && "text-green-600 dark:text-green-400",
+            state === "problem" && "text-destructive",
+            state === "active" && "text-primary",
+            state === "pending" && "text-muted-foreground/50",
+          )}
+        />
+        <span className={cn("text-sm font-medium", state === "pending" && "text-muted-foreground")}>{title}</span>
+        <span className="ml-auto flex flex-wrap justify-end gap-x-3">{values}</span>
+      </div>
+      {children && <div className="mt-2 space-y-2 pl-7">{children}</div>}
+    </li>
+  )
+}
+
+function TestList({ children }: { children: ReactNode }) {
+  return <ul className="divide-y divide-border overflow-hidden rounded-md border border-border">{children}</ul>
+}
+
+/** What's wrong, and a way back to the step of the config that sets it. */
+function Problem({ text, stage, onFix }: { text: string; stage: FixStage; onFix: OnFix }) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <p className="text-sm text-destructive">{text}</p>
+      <Button size="sm" variant="outline" className="h-7 bg-transparent" onClick={() => onFix(stage, text)}>
+        <Pencil className="h-3.5 w-3.5" />
+        Edit {STAGE_NAMES[stage]}
+      </Button>
+    </div>
+  )
+}
+
+function Actions({ demoLabel, onDemo, onReset }: { demoLabel?: string; onDemo?: () => void; onReset: () => void }) {
+  return (
+    <div className="flex flex-wrap gap-2">
+      {onDemo && (
+        <Button size="sm" variant="secondary" className="h-7" onClick={onDemo}>
+          <Hand className="h-3.5 w-3.5" />
+          {demoLabel}
+        </Button>
+      )}
+      <Button size="sm" variant="ghost" className="h-7" onClick={onReset}>
+        <RotateCcw className="h-3.5 w-3.5" />
+        Retry
+      </Button>
+    </div>
+  )
+}
+
+// ---- Turn each module ----
+
+interface CornerCheckProps {
+  corner: Corner
+  deployed: ConfigData
+  resetKey: number
+  skip: ModuleName[]
+  onPass: (module: ModuleName | null) => void
+  onProblem: (problem: boolean) => void
+  onFix: OnFix
+  demo?: DemoNT
+}
+
+function ActiveRotate({ corner, deployed, resetKey, skip, onPass, onProblem, onFix, demo }: CornerCheckProps) {
+  const live = useLive()
+  const [attempt, setAttempt] = useState(0)
+  const specs = MODULE_KEYS.flatMap((m) => {
+    const t = topicsFor(live.driveName, m)
+    return [
+      { topic: t.motor, wrap: 1, scale: 360 },
+      { topic: t.encoder, wrap: 360 },
+    ]
+  })
+  const travel = useTravel(live.nt, specs, `${corner}-${attempt}-${resetKey}`)
+  const motors = MODULE_KEYS.map((_, i) => travel[2 * i])
+  const encoders = MODULE_KEYS.map((_, i) => travel[2 * i + 1])
+  const mi = biggest(motors, 90, skip)
+  const ni = biggest(encoders, 90, skip)
+  const moved = mi >= 0 ? MODULE_KEYS[mi] : null
+  const encoderOf = ni >= 0 ? MODULE_KEYS[ni] : null
+  const expected = moduleAt(deployed, corner)
+  const module = moved ?? expected
+  const at = module ? MODULE_KEYS.indexOf(module) : -1
+  const m = at >= 0 ? (motors[at] ?? 0) : 0
+  const e = at >= 0 ? (encoders[at] ?? 0) : 0
+
+  let problem: { text: string; stage: FixStage } | null = null
+  if (moved && moved !== expected) {
+    const c = cornerOf(deployed, moved)
+    problem = {
+      text: `This is ${MODULE_NAMES[moved]}, but its location puts it in the ${CORNER_NAMES[c].toLowerCase()} corner.`,
+      stage: moved,
+    }
+  } else if (moved && encoderOf && encoderOf !== moved)
+    problem = {
+      text: `Its absolute encoder is the one ${MODULE_NAMES[encoderOf]} uses. Check both modules' absolute encoder CAN IDs.`,
+      stage: moved,
+    }
+  else if (moved === null && encoderOf !== null)
+    problem = { text: "Only an absolute encoder turned. Check the azimuth motor's type and CAN ID.", stage: module ?? "frontleft" }
+  else if (moved !== null && encoderOf === null && m >= 90)
+    problem = { text: "The absolute encoder didn't turn. Check its type, CAN ID and wiring.", stage: moved }
+  else if (module && e <= -45 && m <= -45)
+    problem = { text: "Both read clockwise. If you turned it counterclockwise, invert the motor and the encoder.", stage: module }
+  else if (module && e <= -45) problem = { text: "The absolute encoder reads clockwise. Invert it.", stage: module }
+  else if (module && m <= -45) problem = { text: "The azimuth motor reads clockwise. Invert it.", stage: module }
+  else if (module && e >= 315 && Math.abs(m - e) > 45) {
+    const measured = Number(((angleRatio(deployed, module) * m) / e).toFixed(2))
+    problem = {
+      text: `The motor counted ${m.toFixed(0)}° for one turn: an azimuth gear ratio of about ${measured}:1, not ${Number(angleRatio(deployed, module).toFixed(2))}:1.`,
+      stage: module,
+    }
+  }
+  const passed = !problem && e >= 315 && e <= 405 && Math.abs(m - e) <= 45
+
+  useEffect(() => {
+    if (passed) onPass(moved)
+  }, [passed, onPass, moved])
+  useEffect(() => {
+    onProblem(problem !== null)
+  }, [problem !== null, onProblem]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  return (
+    <TestRow
+      title={CORNER_NAMES[corner]}
+      state={problem ? "problem" : "active"}
+      values={
+        <>
+          <Value label="motor" value={at >= 0 ? motors[at] : undefined} unit="°" />
+          <Value label="encoder" value={at >= 0 ? encoders[at] : undefined} unit="°" />
+        </>
+      }
+    >
+      {problem ? (
+        <Problem text={problem.text} stage={problem.stage} onFix={onFix} />
+      ) : e > 405 ? (
+        <p className="text-sm text-muted-foreground">More than one turn. Retry and stop at one.</p>
+      ) : (
+        <p className="text-sm text-muted-foreground">Turn it one full turn counterclockwise.</p>
+      )}
+      <Actions demoLabel="Turn it" onDemo={demo ? () => demo.turnModule(corner) : undefined} onReset={() => setAttempt((a) => a + 1)} />
+    </TestRow>
+  )
+}
+
+function CornerChecks({
+  deployed,
+  results,
+  resetKey,
+  onResult,
+  onFix,
+  demo,
+  Active,
+  passText,
+}: {
+  deployed: ConfigData
+  results: Partial<Record<Corner, CheckResult>>
+  resetKey: number
+  onResult: (corner: Corner) => void
+  onFix: OnFix
+  demo?: DemoNT
+  Active: (props: CornerCheckProps) => ReactNode
+  passText: string
+}) {
+  const active = CORNERS.find((c) => results[c] === undefined)
+  const { claim, others } = useClaimed()
+  const [problem, setProblem] = useState(false)
+  useWidgetView({ status: cornerStatuses(deployed, results, active, problem) })
+  return (
+    <TestList>
+      {CORNERS.map((corner) =>
+        corner === active ? (
+          <Active
+            key={`${corner}-${resetKey}`}
+            corner={corner}
+            deployed={deployed}
+            resetKey={resetKey}
+            skip={others(corner)}
+            onPass={(module) => {
+              claim(corner, module)
+              setProblem(false)
+              onResult(corner)
+            }}
+            onProblem={setProblem}
+            onFix={onFix}
+            demo={demo}
+          />
+        ) : (
+          <TestRow
+            key={corner}
+            title={CORNER_NAMES[corner]}
+            state={results[corner] === "pass" ? "pass" : "pending"}
+            values={results[corner] === "pass" ? <span className="text-xs text-muted-foreground">{passText}</span> : undefined}
+          />
+        ),
+      )}
+    </TestList>
+  )
+}
+
+export function RotateCheck(props: {
+  deployed: ConfigData
+  results: Partial<Record<Corner, CheckResult>>
+  resetKey: number
+  onResult: (corner: Corner) => void
+  onFix: OnFix
+  demo?: DemoNT
+}) {
+  return (
+    <div className="space-y-3">
+      <DisabledNotice />
+      <CornerChecks {...props} Active={ActiveRotate} passText="Passed" />
+    </div>
+  )
+}
+
+// ---- Roll each wheel ----
+
+function ActiveWheel({ corner, deployed, resetKey, skip, onPass, onProblem, onFix, demo }: CornerCheckProps) {
+  const live = useLive()
+  const [attempt, setAttempt] = useState(0)
+  const travel = useTravel(
+    live.nt,
+    MODULE_KEYS.map((m) => ({ topic: topicsFor(live.driveName, m).drive })),
+    `${corner}-${attempt}-${resetKey}`,
+  )
+  const di = biggest(travel, 0.05, skip)
+  const moved = di >= 0 ? MODULE_KEYS[di] : null
+  const expected = moduleAt(deployed, corner)
+  const module = moved ?? expected
+  const d = module ? (travel[MODULE_KEYS.indexOf(module)] ?? 0) : 0
+
+  let problem: { text: string; stage: FixStage } | null = null
+  if (moved && moved !== expected)
+    problem = {
+      text: `This is ${MODULE_NAMES[moved]}, but its location puts it in the ${CORNER_NAMES[cornerOf(deployed, moved)].toLowerCase()} corner.`,
+      stage: moved,
+    }
+  else if (module && d <= -0.05) problem = { text: "Forward reads negative. Invert the drive motor.", stage: module }
+  const passed = !problem && d >= 0.05
+
+  useEffect(() => {
+    if (passed) onPass(moved)
+  }, [passed, onPass, moved])
+  useEffect(() => {
+    onProblem(problem !== null)
+  }, [problem !== null, onProblem]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  return (
+    <TestRow
+      title={CORNER_NAMES[corner]}
+      state={problem ? "problem" : "active"}
+      values={<Value label="distance" value={module && travel[MODULE_KEYS.indexOf(module)] !== undefined ? d * 100 : undefined} unit=" cm" />}
+    >
+      {problem ? (
+        <Problem text={problem.text} stage={problem.stage} onFix={onFix} />
+      ) : (
+        <p className="text-sm text-muted-foreground">Roll the wheel forward.</p>
+      )}
+      <Actions demoLabel="Roll it" onDemo={demo ? () => demo.rollWheel(corner) : undefined} onReset={() => setAttempt((a) => a + 1)} />
+    </TestRow>
+  )
+}
+
+export function WheelCheck(props: {
+  deployed: ConfigData
+  results: Partial<Record<Corner, CheckResult>>
+  resetKey: number
+  onResult: (corner: Corner) => void
+  onFix: OnFix
+  demo?: DemoNT
+}) {
+  return (
+    <div className="space-y-3">
+      <DisabledNotice />
+      {props.demo && (
+        <Button size="sm" variant="secondary" className="h-7" onClick={() => props.demo!.pointForward()}>
+          <Hand className="h-3.5 w-3.5" />
+          Point the wheels forward
+        </Button>
+      )}
+      <CornerChecks {...props} Active={ActiveWheel} passText="Passed" />
+    </div>
+  )
+}
+
+// ---- Rotate the robot ----
+
+export function GyroCheck({
+  deployed,
+  result,
+  resetKey,
+  onResult,
+  onFix,
+  demo,
+}: {
+  deployed: ConfigData
+  result: CheckResult | undefined
+  resetKey: number
+  onResult: () => void
+  onFix: OnFix
+  demo?: DemoNT
+}) {
+  const live = useLive()
+  const topic = `/Mechanisms/${live.driveName}/gyro`
+  const [attempt, setAttempt] = useState(0)
+  const [zero, setZero] = useState(0)
+  const [turned] = useTravel(live.nt, [{ topic, read: decodeRotation2d, wrap: 2 * Math.PI, scale: 180 / Math.PI }], `${attempt}-${resetKey}`)
+  useEffect(() => {
+    setZero(decodeRotation2d(live.nt.get(topic)) ?? 0)
+  }, [attempt, resetKey, live.nt, topic])
+  const deg = turned ?? 0
+  const problem = deg <= -45
+  const passed = deg >= 45
+
+  useEffect(() => {
+    if (passed && result !== "pass") onResult()
+  }, [passed, result, onResult])
+  const order = moduleOrder(deployed)
+  useWidgetView({
+    status: Object.fromEntries(order.map((m) => [m, result === "pass" ? "pass" : problem ? "fail" : "active"])),
+    turnWithGyro: true,
+    gyroZero: zero,
+  })
+
+  return (
+    <div className="space-y-3">
+      <DisabledNotice />
+      <TestList>
+        <TestRow
+          title="Gyro"
+          state={result === "pass" ? "pass" : problem ? "problem" : "active"}
+          values={<Value label="turned" value={turned} unit="°" />}
+        >
+          {result !== "pass" &&
+            (problem ? (
+              <Problem text="The gyro reads clockwise. Invert it." stage="swerve" onFix={onFix} />
+            ) : (
+              <p className="text-sm text-muted-foreground">Rotate the robot a quarter turn counterclockwise.</p>
+            ))}
+          {result !== "pass" && (
+            <Actions demoLabel="Rotate it" onDemo={demo ? () => demo.rotateRobot(90) : undefined} onReset={() => setAttempt((a) => a + 1)} />
+          )}
+        </TestRow>
+      </TestList>
+    </div>
+  )
+}
+
+// ---- Offsets ----
+
+/** With every wheel pointing forward, read each absolute encoder to record as its offset. */
+export function OffsetsCheck({
+  deployed,
+  config,
+  recorded,
+  onRecord,
+  demo,
+}: {
+  deployed: ConfigData
+  config: ConfigData
+  recorded: boolean
+  onRecord: (offsets: Partial<Record<ModuleName, number>>) => void
+  demo?: DemoNT
+}) {
+  const live = useLive()
+  const order = moduleOrder(deployed)
+  // Re-render with each new reading.
+  useNtValue<Uint8Array>(`/Mechanisms/${live.driveName}/states/current`)
+  const readings = order.map((m) => live.nt.get<number>(topicsFor(live.driveName, m).encoder))
+  const ready = readings.every((r) => typeof r === "number")
+  useWidgetView({ status: Object.fromEntries(order.map((m) => [m, recorded ? "pass" : "active"])) })
+  return (
+    <div className="space-y-3">
+      <DisabledNotice />
+      {demo && (
+        <Button size="sm" variant="secondary" className="h-7" onClick={() => demo.pointForward()}>
+          <Hand className="h-3.5 w-3.5" />
+          Point the wheels forward
+        </Button>
+      )}
+      <TestList>
+        {order.map((m, i) => (
+          <TestRow
+            key={m}
+            title={MODULE_NAMES[m]}
+            state={recorded ? "pass" : "active"}
+            values={
+              <>
+                <span className="font-mono text-xs text-muted-foreground">
+                  reading <span className="text-foreground">{typeof readings[i] === "number" ? `${(readings[i] as number).toFixed(3)}°` : "--"}</span>
+                </span>
+                <span className="font-mono text-xs text-muted-foreground">
+                  offset <span className="text-foreground">{config.modules[m].absoluteEncoderOffset}</span>
+                </span>
+              </>
+            }
+          />
+        ))}
+      </TestList>
+      <Button
+        size="sm"
+        disabled={!ready}
+        onClick={() => onRecord(Object.fromEntries(order.map((m, i) => [m, Number((readings[i] as number).toFixed(3))])))}
+      >
+        {recorded ? "Record again" : "Record offsets"}
+      </Button>
+    </div>
+  )
+}
+
+/** After deploying the offsets, with the wheels still forward, every module should read about 0°. */
+export function AlignCheck({
+  deployed,
+  results,
+  onResult,
+  onRecordAgain,
+  demo,
+}: {
+  deployed: ConfigData
+  results: Partial<Record<ModuleName, CheckResult>>
+  onResult: (module: ModuleName) => void
+  onRecordAgain: () => void
+  demo?: DemoNT
+}) {
+  const live = useLive()
+  const order = moduleOrder(deployed)
+  const raw = useNtValue<Uint8Array>(`/Mechanisms/${live.driveName}/states/current`)
+  const states = useMemo(() => decodeModuleStates(raw), [raw])
+  const angles = order.map((_, i) => (states?.[i] ? wrapDegrees((states[i].angle * 180) / Math.PI) : undefined))
+  const backwards = order.some((m, i) => results[m] !== "pass" && angles[i] !== undefined && Math.abs(Math.abs(angles[i]!) - 180) <= 20)
+
+  useEffect(() => {
+    order.forEach((m, i) => {
+      const a = angles[i]
+      if (a !== undefined && Math.abs(a) <= 10 && results[m] !== "pass") onResult(m)
+    })
+  })
+  useWidgetView({ status: Object.fromEntries(order.map((m) => [m, results[m] === "pass" ? "pass" : "active"])) })
+
+  return (
+    <div className="space-y-3">
+      {demo && (
+        <Button size="sm" variant="secondary" className="h-7" onClick={() => demo.pointForward()}>
+          <Hand className="h-3.5 w-3.5" />
+          Point the wheels forward
+        </Button>
+      )}
+      <TestList>
+        {order.map((m, i) => (
+          <TestRow key={m} title={MODULE_NAMES[m]} state={results[m] === "pass" ? "pass" : "active"} values={<Value label="angle" value={angles[i]} unit="°" />} />
+        ))}
+      </TestList>
+      {backwards && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <p className="text-sm text-destructive">A module reads backwards: its bevel gear was on the right when recorded.</p>
+          <Button size="sm" variant="outline" className="h-7 bg-transparent" onClick={onRecordAgain}>
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Record again
+          </Button>
+        </div>
+      )}
+    </div>
+  )
+}
