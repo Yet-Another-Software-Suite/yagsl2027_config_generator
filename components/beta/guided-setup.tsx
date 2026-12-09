@@ -17,6 +17,7 @@ import {
   CircleAlert,
   CircleCheck,
   Download,
+  FilePlus,
   FlaskConical,
   Loader2,
   Lock,
@@ -77,6 +78,7 @@ import { AlignCheck, type CheckResult, GyroCheck, OffsetsCheck, RotateCheck, Whe
 // ---- Stages ----
 
 const STAGES = [
+  { id: "start", group: "Configure", title: "Start" },
   { id: "physical", group: "Configure", title: "Module type" },
   { id: "frontleft", group: "Configure", title: "Front left module" },
   { id: "frontright", group: "Configure", title: "Front right module" },
@@ -165,7 +167,7 @@ const INITIAL: BetaState = {
   demoBuiltFrom: null,
   demoOps: null,
   demoRobot: 0,
-  stage: "physical",
+  stage: "start",
   furthest: 0,
   downloaded: false,
   deployed: false,
@@ -456,6 +458,69 @@ function SpinCheck({ answered, onAnswer }: { answered: boolean; onAnswer: (match
           Click the module that doesn't match to check its location, CAN IDs and inversions.
         </p>
       )}
+    </div>
+  )
+}
+
+/** The first step: upload the config you have, by dropping it or picking it, or create a new one. */
+function StartStage({ onFile, onNew }: { onFile: (file: File) => void; onNew: () => void }) {
+  const [dragging, setDragging] = useState(false)
+  const input = useRef<HTMLInputElement>(null)
+  return (
+    <div className="space-y-6">
+      <StageHeading title="Start">Use the config you have, or create a new one.</StageHeading>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div
+          onDragOver={(e) => {
+            e.preventDefault()
+            setDragging(true)
+          }}
+          // Moving over the text or the button inside isn't leaving.
+          onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setDragging(false)}
+          onDrop={(e) => {
+            e.preventDefault()
+            setDragging(false)
+            const file = e.dataTransfer.files?.[0]
+            if (file) onFile(file)
+          }}
+          data-dropzone
+          className={cn(
+            "flex flex-col items-center justify-center gap-3 rounded-md border-2 border-dashed p-6 text-center transition-colors",
+            dragging ? "border-primary bg-primary/10" : "border-border",
+          )}
+        >
+          <Upload className="h-8 w-8 text-muted-foreground" />
+          <div className="space-y-1">
+            <p className="text-sm font-semibold">Upload your config</p>
+            <p className="text-sm text-muted-foreground">Drop your swerve-config.zip here</p>
+          </div>
+          <Button variant="outline" className="bg-transparent" onClick={() => input.current?.click()}>
+            Select a zip
+          </Button>
+          <input
+            ref={input}
+            type="file"
+            accept=".zip"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0]
+              e.target.value = ""
+              if (file) onFile(file)
+            }}
+          />
+        </div>
+        <div className="flex flex-col items-center justify-center gap-3 rounded-md border-2 border-border p-6 text-center">
+          <FilePlus className="h-8 w-8 text-muted-foreground" />
+          <div className="space-y-1">
+            <p className="text-sm font-semibold">Create a new config</p>
+            <p className="text-sm text-muted-foreground">Answer each question, one step at a time</p>
+          </div>
+          <Button onClick={onNew}>
+            Create a new config
+            <ArrowRight className="h-4 w-4" />
+          </Button>
+        </div>
+      </div>
     </div>
   )
 }
@@ -753,6 +818,7 @@ function Wizard({
   const allPassed = (results: Partial<Record<ModuleName, CheckResult>>) => MODULE_KEYS.every((m) => results[m] === "pass")
 
   const canContinue: Record<StageId, boolean> = {
+    start: true,
     physical: true,
     frontleft: moduleEncoderError(state.config.modules.frontleft) === null,
     frontright: moduleEncoderError(state.config.modules.frontright) === null,
@@ -788,15 +854,14 @@ function Wizard({
     }
   }
 
-  const upload = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0]
-    event.target.value = ""
-    if (!file) return
+  /** Start from a config zip: every step up to Create project opens, starting at the module type. */
+  const loadConfig = async (file: File) => {
     try {
-      setConfig(await uploadZip(file))
-      toast({ title: `Loaded ${file.name}` })
+      const config = await uploadZip(file)
+      update((s) => ({ ...s, config, stage: "physical", furthest: Math.max(s.furthest, stageIndex("project")) }))
+      toast({ title: `Loaded ${file.name}`, description: "Check each step, or go straight to Create project." })
     } catch (error) {
-      toast({ title: "Error", description: error instanceof Error ? error.message : String(error), variant: "destructive" })
+      toast({ title: "Couldn't load that config", description: error instanceof Error ? error.message : String(error), variant: "destructive" })
     }
   }
 
@@ -813,6 +878,9 @@ function Wizard({
 
   let body: ReactNode = null
   switch (state.stage) {
+    case "start":
+      body = <StartStage onFile={loadConfig} onNew={() => goTo("physical")} />
+      break
     case "project":
       body = (
         <div className="space-y-6">
@@ -1088,7 +1156,7 @@ function Wizard({
         <ChevronLeft className="h-4 w-4" />
         Back
       </Button>
-      {stage.id !== "finish" && (
+      {stage.id !== "finish" && stage.id !== "start" && (
         <Button className="flex-1 md:flex-none" disabled={!canContinue[stage.id]} onClick={next}>
           Next
           <ChevronRight className="h-4 w-4" />
@@ -1102,15 +1170,6 @@ function Wizard({
       {configStage(
         "physical",
         <div className="space-y-6">
-          <div className="flex justify-end">
-            <Button variant="ghost" size="sm" asChild>
-              <label className="cursor-pointer">
-                <Upload className="h-4 w-4" />
-                Load a config zip
-                <input type="file" accept=".zip" onChange={upload} className="hidden" />
-              </label>
-            </Button>
-          </div>
           <PhysicalProperties
             config={state.config.physicalproperties}
             onChange={(updated, picked) => setConfig({ ...state.config, physicalproperties: updated, modules: withInversion(state.config.modules, picked) })}
@@ -1240,7 +1299,7 @@ function Wizard({
                 <SwerveWidget
                   config={state.config}
                   status={configStatus}
-                  selected={index < stageIndex("project") ? (state.stage as WidgetSelection) : null}
+                  selected={index > 0 && index < stageIndex("project") ? (state.stage as WidgetSelection) : null}
                   onSelect={(selection) => goTo(SELECTION_STAGE[selection])}
                 />
               )}
