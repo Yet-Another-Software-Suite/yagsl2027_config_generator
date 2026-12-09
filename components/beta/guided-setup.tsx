@@ -12,6 +12,7 @@ import FileSaver from "file-saver"
 import {
   ArrowRight,
   Check,
+  Circle,
   ChevronLeft,
   ChevronRight,
   CircleAlert,
@@ -100,6 +101,10 @@ const STAGES = [
 
 type StageId = (typeof STAGES)[number]["id"]
 const GROUPS = ["Configure", "Project", "Check", "Tune"] as const
+/** The parts of the config, each marked done on its own, in the order they're filled in. */
+const CONFIG_SECTIONS = ["physical", "frontleft", "frontright", "backleft", "backright", "swerve"] as const
+type ConfigSection = (typeof CONFIG_SECTIONS)[number]
+const isConfigSection = (id: string): id is ConfigSection => (CONFIG_SECTIONS as readonly string[]).includes(id)
 /** The step each part of the widget opens while configuring. */
 const SELECTION_STAGE: Record<WidgetSelection, StageId> = {
   physical: "physical",
@@ -144,6 +149,8 @@ interface BetaState {
   furthest: number
   downloaded: boolean
   deployed: boolean
+  /** The parts of the config marked done. */
+  configDone: ConfigSection[]
   progress: Progress
 }
 
@@ -172,6 +179,7 @@ const INITIAL: BetaState = {
   furthest: 0,
   downloaded: false,
   deployed: false,
+  configDone: [],
   progress: EMPTY_PROGRESS,
 }
 
@@ -494,7 +502,9 @@ function StartStage({ onLoad, onNew }: { onLoad: (loading: Promise<ConfigData>, 
           <Upload className="h-8 w-8 text-muted-foreground" />
           <div className="space-y-1">
             <p className="text-sm font-semibold">Upload your config</p>
-            <p className="text-sm text-muted-foreground">Drop your config zip or folder here, or your whole robot project</p>
+            <p className="text-sm text-muted-foreground">
+              Drop a config zip here, or the swerve folder, the deploy folder or your whole robot project
+            </p>
           </div>
           <div className="flex flex-wrap justify-center gap-2">
             <Button variant="outline" className="bg-transparent" onClick={() => zipInput.current?.click()}>
@@ -859,6 +869,16 @@ function Wizard({
     finish: false,
   }
 
+  const configDone = state.configDone ?? []
+  const remaining = CONFIG_SECTIONS.filter((id) => !configDone.includes(id))
+  /** Mark this part of the config done, then go to the next one that isn't, or Create project. */
+  const markDone = (id: ConfigSection) => {
+    const done = configDone.includes(id) ? configDone : [...configDone, id]
+    const after = [...CONFIG_SECTIONS.slice(CONFIG_SECTIONS.indexOf(id) + 1), ...CONFIG_SECTIONS.slice(0, CONFIG_SECTIONS.indexOf(id))]
+    update((s) => ({ ...s, configDone: done }))
+    goTo(after.find((other) => !done.includes(other)) ?? "project")
+  }
+
   const next = () => {
     if (index < STAGES.length - 1) goTo(STAGES[index + 1].id)
   }
@@ -880,7 +900,8 @@ function Wizard({
   const loadConfig = async (loading: Promise<ConfigData>, name: string) => {
     try {
       const config = await loading
-      update((s) => ({ ...s, config, stage: "physical", furthest: Math.max(s.furthest, stageIndex("project")) }))
+      // A whole config: every part counts as done, and the checks catch anything wrong.
+      update((s) => ({ ...s, config, configDone: [...CONFIG_SECTIONS], stage: "physical", furthest: Math.max(s.furthest, stageIndex("project")) }))
       toast({ title: `Loaded ${name}`, description: "Check each step, or go straight to Create project." })
     } catch (error) {
       toast({ title: "Couldn't load that config", description: error instanceof Error ? error.message : String(error), variant: "destructive" })
@@ -938,7 +959,32 @@ function Wizard({
               />
             </div>
           </div>
-          <Button onClick={downloadProject} disabled={building || !/^\d{1,5}$/.test(state.team)}>
+          <ul className="divide-y divide-border overflow-hidden rounded-md border border-border">
+            {CONFIG_SECTIONS.map((id) => {
+              const done = configDone.includes(id)
+              return (
+                <li key={id}>
+                  <button
+                    type="button"
+                    onClick={() => goTo(id)}
+                    className="flex w-full items-center gap-3 px-3 py-2 text-left text-sm transition-colors hover:bg-muted/40"
+                  >
+                    {done ? (
+                      <CircleCheck className="icon-medium h-4 w-4 text-green-600 dark:text-green-400" />
+                    ) : (
+                      <Circle className="icon-medium h-4 w-4 text-muted-foreground/50" />
+                    )}
+                    <span className={cn("font-medium", !done && "text-muted-foreground")}>{STAGES[stageIndex(id)].title}</span>
+                    <span className="ml-auto text-xs text-muted-foreground">{done ? "Done" : "Not done"}</span>
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+          {remaining.length > 0 && (
+            <p className="text-sm text-muted-foreground">Mark every part done to create the project.</p>
+          )}
+          <Button onClick={downloadProject} disabled={building || remaining.length > 0 || !/^\d{1,5}$/.test(state.team)}>
             {building ? <Loader2 className="h-4 w-4 motion-safe:animate-spin" /> : <Download className="h-4 w-4" />}
             Create project
           </Button>
@@ -1144,7 +1190,7 @@ function Wizard({
   const count = (results: Partial<Record<ModuleName, CheckResult>>) => MODULE_KEYS.filter((m) => results[m] === "pass").length
   const phase: { label: string; done: number; total: number } =
     stage.group === "Configure"
-      ? { label: "Configuring the robot", done: index, total: stageIndex("project") }
+      ? { label: "Configuring the robot", done: configDone.length, total: CONFIG_SECTIONS.length }
       : stage.group === "Project"
         ? { label: "Creating the project", done: (state.downloaded || demo ? 1 : 0) + (state.deployed ? 1 : 0) + (connected && statesPublished ? 1 : 0), total: 3 }
         : stage.group === "Check"
@@ -1170,7 +1216,7 @@ function Wizard({
   const live_ = index >= stageIndex("connect") && connected
   // While configuring: the module being filled in is highlighted, the ones already filled in are green.
   const configStatus = Object.fromEntries(
-    MODULE_KEYS.map((m) => [m, state.stage === m ? "active" : stageIndex(m) < state.furthest || index >= stageIndex("project") ? "pass" : "idle"]),
+    MODULE_KEYS.map((m) => [m, state.stage === m ? "active" : configDone.includes(m) ? "pass" : "idle"]),
   ) as Partial<Record<ModuleName, "idle" | "active" | "pass">>
   const nav = (
     <div className="flex items-center justify-between gap-4">
@@ -1178,11 +1224,19 @@ function Wizard({
         <ChevronLeft className="h-4 w-4" />
         Back
       </Button>
-      {stage.id !== "finish" && stage.id !== "start" && (
-        <Button className="flex-1 md:flex-none" disabled={!canContinue[stage.id]} onClick={next}>
-          Next
-          <ChevronRight className="h-4 w-4" />
+      {isConfigSection(stage.id) ? (
+        <Button className="flex-1 md:flex-none" disabled={!canContinue[stage.id]} onClick={() => markDone(stage.id as ConfigSection)}>
+          <Check className="h-4 w-4" />
+          Done
         </Button>
+      ) : (
+        stage.id !== "finish" &&
+        stage.id !== "start" && (
+          <Button className="flex-1 md:flex-none" disabled={!canContinue[stage.id]} onClick={next}>
+            Next
+            <ChevronRight className="h-4 w-4" />
+          </Button>
+        )
       )}
     </div>
   )
