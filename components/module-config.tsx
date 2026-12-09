@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input"
 import { NumberInput } from "@/components/ui/number-input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Checkbox } from "@/components/ui/checkbox"
+import { CheckboxField } from "@/components/ui/checkbox-field"
 import { Separator } from "@/components/ui/separator"
 import type { ModuleConfigData } from "@/lib/types"
 import {
@@ -37,9 +38,12 @@ interface ModuleConfigProps {
   sharedGearing: Gearing
   onChange: (config: ModuleConfigData) => void
   /**
-   * Only the fields every module needs, without the title: the inversions move into Advanced. Guided Setup uses it, since the module type sets the inversions and the checks find the offsets.
+   * Only the fields every module needs, without the title, each device's inversion in its own section. Guided Setup
+   * uses it.
    */
   compact?: boolean
+  /** Inversions greyed out, as while the demo robot has that fault. */
+  lockedInversions?: Partial<Record<InversionKey, boolean>>
 }
 
 /**
@@ -71,7 +75,38 @@ function SignedNumberInput({
   )
 }
 
-export function ModuleConfig({ moduleName, config, sharedGearing, onChange, compact = false }: ModuleConfigProps) {
+type InversionKey = "drive" | "angle" | "encoder"
+
+/** One inversion, in its device's section. Greyed out while `locked`, as when the demo robot has that fault. */
+function InvertBox({
+  id,
+  label,
+  checked,
+  locked,
+  onChange,
+}: {
+  id: string
+  label: string
+  checked: boolean
+  locked?: boolean
+  onChange: (checked: boolean) => void
+}) {
+  return (
+    <div className="mt-4 grid gap-4 sm:grid-cols-2">
+      <div className="space-y-2">
+        <Label htmlFor={id}>Direction</Label>
+        <CheckboxField id={id} checked={checked} disabled={locked} onCheckedChange={onChange}>
+          {label}
+        </CheckboxField>
+      </div>
+      {locked && (
+        <p className="self-end pb-2 text-xs text-muted-foreground">The demo robot has this fault. Clear it below.</p>
+      )}
+    </div>
+  )
+}
+
+export function ModuleConfig({ moduleName, config, sharedGearing, onChange, compact = false, lockedInversions = {} }: ModuleConfigProps) {
   const isAttached = config.absoluteEncoder.type.endsWith("_attached")
   const usesChannel = config.absoluteEncoder.type.endsWith("_dio") || config.absoluteEncoder.type.endsWith("_analog")
   const showEncoderFields = !isAttached
@@ -116,6 +151,15 @@ export function ModuleConfig({ moduleName, config, sharedGearing, onChange, comp
             onChange={(canbus) => onChange({ ...config, drive: { ...config.drive, canbus } })}
           />
         </div>
+        {compact && (
+          <InvertBox
+            id={`${moduleName.toLowerCase().replace(/\s+/g, "-")}-invert-drive`}
+            label="Invert the drive motor"
+            checked={config.inverted.drive}
+            locked={lockedInversions.drive}
+            onChange={(drive) => onChange({ ...config, inverted: { ...config.inverted, drive } })}
+          />
+        )}
       </Section>
 
       <Separator />
@@ -153,6 +197,15 @@ export function ModuleConfig({ moduleName, config, sharedGearing, onChange, comp
             onChange={(canbus) => onChange({ ...config, angle: { ...config.angle, canbus } })}
           />
         </div>
+        {compact && (
+          <InvertBox
+            id={`${moduleName.toLowerCase().replace(/\s+/g, "-")}-invert-angle`}
+            label="Invert the angle motor"
+            checked={config.inverted.angle}
+            locked={lockedInversions.angle}
+            onChange={(angle) => onChange({ ...config, inverted: { ...config.inverted, angle } })}
+          />
+        )}
       </Section>
 
       <Separator />
@@ -297,6 +350,15 @@ export function ModuleConfig({ moduleName, config, sharedGearing, onChange, comp
             </p>
           </div>
         )}
+        {compact && (
+          <InvertBox
+            id={`${moduleName.toLowerCase().replace(/\s+/g, "-")}-invert-encoder`}
+            label="Invert the absolute encoder"
+            checked={config.absoluteEncoderInverted}
+            locked={lockedInversions.encoder}
+            onChange={(absoluteEncoderInverted) => onChange({ ...config, absoluteEncoderInverted })}
+          />
+        )}
       </Section>
 
       <Separator />
@@ -438,7 +500,6 @@ function AdvancedSection({
   config: ModuleConfigData
   sharedGearing: Gearing
   onChange: (config: ModuleConfigData) => void
-  /** Also holds the inversions. */
   compact: boolean
 }) {
   const idPrefix = moduleName.toLowerCase().replace(/\s+/g, "-")
@@ -462,37 +523,6 @@ function AdvancedSection({
         {advancedNote && <span className="font-normal">({advancedNote})</span>}
       </CollapsibleTrigger>
       <CollapsibleContent className="mt-4 space-y-6">
-        {compact && (
-          <>
-            <div className="flex flex-wrap gap-6">
-              {(
-                [
-                  ["encoder", "Invert encoder", config.absoluteEncoderInverted],
-                  ["drive", "Invert drive", config.inverted.drive],
-                  ["angle", "Invert angle", config.inverted.angle],
-                ] as const
-              ).map(([key, label, checked]) => (
-                <div key={key} className="flex items-center space-x-2">
-                  <Checkbox
-                    id={`${idPrefix}-invert-${key}`}
-                    checked={checked}
-                    onCheckedChange={(value) =>
-                      onChange(
-                        key === "encoder"
-                          ? { ...config, absoluteEncoderInverted: value === true }
-                          : { ...config, inverted: { ...config.inverted, [key]: value === true } },
-                      )
-                    }
-                  />
-                  <Label htmlFor={`${idPrefix}-invert-${key}`} className="cursor-pointer">
-                    {label}
-                  </Label>
-                </div>
-              ))}
-            </div>
-            <Separator />
-          </>
-        )}
         <div>
           <h4 className="text-sm font-medium mb-3 text-muted-foreground">Gearing Override</h4>
           <div className="flex items-center space-x-2">

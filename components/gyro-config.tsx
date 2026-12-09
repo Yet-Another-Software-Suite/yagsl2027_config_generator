@@ -4,7 +4,7 @@ import { Label } from "@/components/ui/label"
 import { CanbusField } from "@/components/canbus-field"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Checkbox } from "@/components/ui/checkbox"
+import { CheckboxField } from "@/components/ui/checkbox-field"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { TriangleAlert } from "lucide-react"
 import type { SwervedriveConfig } from "@/lib/types"
@@ -144,16 +144,16 @@ export function GyroConfig({ config, onChange }: GyroConfigProps) {
             </Select>
           </div>
 
-          <div className="flex items-center space-x-2 pt-8">
-            <Checkbox
+          <div className="space-y-2">
+            <Label htmlFor="gyro-invert">Direction</Label>
+            <CheckboxField
               id="gyro-invert"
               checked={config.gyroInvert}
-              onCheckedChange={(checked) => onChange({ ...config, gyroInvert: checked as boolean })}
               disabled={isCustom}
-            />
-            <Label htmlFor="gyro-invert" className={isCustom ? "text-muted-foreground" : "cursor-pointer"}>
+              onCheckedChange={(gyroInvert) => onChange({ ...config, gyroInvert })}
+            >
               Invert Gyroscope
-            </Label>
+            </CheckboxField>
           </div>
         </div>
 

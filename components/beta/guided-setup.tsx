@@ -99,6 +99,7 @@ const STAGES = [
   { id: "offsets", group: "Check", title: "Wheel offsets" },
   { id: "tune-azimuth", group: "Tune", title: "Tune the azimuth" },
   { id: "tune-drive", group: "Tune", title: "Tune the drive" },
+  { id: "spin", group: "Tune", title: "Spin test" },
   { id: "finish", group: "Tune", title: "Save and finish" },
 ] as const
 
@@ -441,60 +442,91 @@ function TuneStage({
   )
 }
 
-/** Spin every module in a circle on the blocks, and compare the robot with the widget. */
-function SpinCheck({ answered, onAnswer }: { answered: boolean; onAnswer: (matches: boolean) => void }) {
+/**
+ * Its own step after drive tuning: every module spins the robot in place on the blocks, and the real modules are
+ * compared with the widget. A module that doesn't match sends the user back to the checks.
+ */
+function SpinStage({ demo, answered, onAnswer }: { demo: DemoNT | null; answered: boolean; onAnswer: (matches: boolean) => void }) {
   const live = useLive()
   const t = swerveTopics(live.driveName)
   const driveOn = useNtValue<boolean>(t.drive.enabled)
   const inPlace = useNtValue<boolean>(t.drive.inplace)
-  const [mismatch, setMismatch] = useState(false)
+  const state = useRobotState()
+  const ready = state !== null && state.enabled && state.mode === "utility" && !state.eStop
+  const [safety, setSafety] = useState(false)
+  const spinning = driveOn && inPlace
+  useWidgetView({ showDesired: true, status: Object.fromEntries(MODULE_KEYS.map((m) => [m, spinning ? "active" : "idle"])) })
+
+  const spin = () => {
+    live.nt.set(t.command, true)
+    live.nt.set(t.autoalignEnabled, false)
+    live.nt.set(t.drive.voltageEnabled, false)
+    live.nt.set(t.azimuth.voltageEnabled, false)
+    live.nt.set(t.azimuth.enabled, false)
+    live.nt.set(t.drive.enabled, true)
+    live.nt.set(t.drive.inplace, true)
+    live.nt.set(t.drive.velocity, 0.5)
+  }
+  const trySpin = () => (live.safetyConfirmed || demo ? spin() : setSafety(true))
+
   return (
-    <div className="space-y-2 rounded-md border border-border p-3">
-      <div className="flex flex-wrap items-center gap-3">
-        <span className="text-sm font-medium">Spin test</span>
-        <Button
-          size="sm"
-          className={cn("h-7", inPlace && "bg-transparent")}
-          disabled={!driveOn}
-          variant={inPlace ? "outline" : "default"}
-          onClick={() => {
-            live.nt.set(t.drive.inplace, !inPlace)
-            live.nt.set(t.drive.velocity, inPlace ? 0 : 0.5)
-          }}
-        >
-          <RotateCcw className="h-3.5 w-3.5" />
-          {inPlace ? "Stop" : "Spin in a circle"}
-        </Button>
+    <div className="space-y-4">
+      <p className="flex items-center gap-2 text-sm text-amber-700 dark:text-amber-400">
+        <CircleAlert className="h-4 w-4 shrink-0" /> Robot on blocks, every wheel clear.
+      </p>
+      <DriveStationLine demo={demo} />
+      <div className="flex flex-wrap items-center gap-2">
+        {spinning ? (
+          <Button size="sm" variant="outline" className="bg-transparent" onClick={live.stopAll}>
+            <Pause className="h-4 w-4" />
+            Stop
+          </Button>
+        ) : (
+          <Button size="sm" disabled={!ready} onClick={trySpin}>
+            <RotateCcw className="h-4 w-4" />
+            Spin in a circle
+          </Button>
+        )}
         {answered && (
           <span className="flex items-center gap-1.5 text-sm text-green-700 dark:text-green-400">
             <CircleCheck className="h-4 w-4" /> Matches
           </span>
         )}
       </div>
-      {inPlace && !answered && (
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-sm">Does every real module match the widget?</span>
-          <Button size="sm" className="h-7" onClick={() => onAnswer(true)}>
-            Yes
-          </Button>
-          <Button size="sm" variant="outline" className="h-7 bg-transparent" onClick={() => setMismatch(true)}>
-            No
-          </Button>
+      {spinning && !answered && (
+        <div className="space-y-2 rounded-md border border-border p-3">
+          <p className="text-sm font-medium">Does every real module turn and drive like the widget?</p>
+          <div className="flex gap-2">
+            <Button size="sm" variant="outline" className="bg-transparent" onClick={() => onAnswer(true)}>
+              Yes
+            </Button>
+            <Button size="sm" variant="outline" className="bg-transparent" onClick={() => onAnswer(false)}>
+              No
+            </Button>
+          </div>
         </div>
       )}
-      {mismatch && !answered && (
-        <p className="text-sm text-destructive">
-          Click the module that doesn't match to check its location, CAN IDs and inversions.
-        </p>
-      )}
+      <SafetyDialog
+        open={safety}
+        onOpenChange={setSafety}
+        title="Before the modules move"
+        intro="The spin test drives every wheel. Check each of these:"
+        items={ON_BLOCKS_CHECKLIST}
+        confirmLabel="Everything is clear, start"
+        onConfirm={() => {
+          live.setSafetyConfirmed(true)
+          spin()
+        }}
+      />
     </div>
   )
 }
 
 /**
  * After a deploy, the robot program crashing at startup: never connecting, connecting and dropping again and again (the
- * program restarting), or connecting with no swerve drive. YAGSL stops the program when the config doesn't match the
- * robot, which the checks before Create project can't see.
+ * program restarting), or connecting with no swerve drive. YAGSL doesn't check the devices; a vendor library throws an
+ * exception for a CAN ID, CAN bus, motor controller or gyroscope type that doesn't match the robot, which the checks
+ * before Create project can't see.
  */
 function CrashHelp({
   connected,
@@ -544,8 +576,9 @@ function CrashHelp({
         <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" /> {what}
       </p>
       <p className="text-sm">
-        YAGSL stops the program when the config doesn't match the robot. The Driver Station&apos;s messages show the first
-        error, which names the device. Most often it&apos;s one of these:
+        YAGSL builds whatever the config describes. When it doesn&apos;t match the robot, the vendor library throws an
+        exception and the robot program stops. The Driver Station&apos;s messages show the exception, which names the
+        device. Most often it&apos;s one of these:
       </p>
       <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
         <li>You may have configured a CAN ID that belongs to a different motor controller, absolute encoder or gyroscope.</li>
@@ -671,6 +704,27 @@ function EditPane({
   const [draft, setDraft] = useState(config)
   const [confirm, setConfirm] = useState(false)
   const changed = JSON.stringify(draft) !== JSON.stringify(config)
+  // Demo faults toggled in this pane: they change the demo robot at once, Cancel undoes them, and Save keeps them
+  // without asking, since the config stays the same.
+  const faultsNow = () =>
+    demo ? JSON.stringify([MODULE_KEYS.map((c) => demo.faultsAt(c)), demo.gyroInverted()]) : ""
+  const [faultsAtOpen] = useState(faultsNow)
+  const [faultOps, setFaultOps] = useState<DemoOp[]>([])
+  const faultsChanged = faultOps.length > 0 && faultsNow() !== faultsAtOpen
+  const onToggle = (op: DemoOp) => setFaultOps((ops) => [...ops, op])
+  const cancel = () => {
+    // Each fault toggle undoes itself, so toggling again, last first, puts the robot back.
+    if (demo) for (const op of [...faultOps].reverse()) demo.change(op)
+    onCancel()
+  }
+  const save = () => (changed ? setConfirm(true) : onCancel())
+  // While the demo robot has an inversion fault, that inversion is greyed out: the fault is cleared instead.
+  const demoFaults = demo && selection !== "physical" && selection !== "swerve" ? demo.faultsAt(cornerOf(deployed, selection)) : null
+  const lockedInversions = {
+    drive: demoFaults?.driveInverted,
+    angle: demoFaults?.motorInverted,
+    encoder: demoFaults?.encoderInverted,
+  }
   const title =
     selection === "physical" ? "Physical properties" : selection === "swerve" ? "Swerve drive" : `${MODULE_NAMES[selection]} module`
 
@@ -678,7 +732,7 @@ function EditPane({
     <div data-pane="editor" className="space-y-4 rounded-md border border-border p-4">
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-base font-semibold">{title}</h3>
-        <Button size="icon" variant="ghost" className="h-7 w-7" onClick={onCancel} aria-label="Cancel">
+        <Button size="icon" variant="ghost" className="h-7 w-7" onClick={cancel} aria-label="Cancel">
           <X className="h-4 w-4" />
         </Button>
       </div>
@@ -691,7 +745,7 @@ function EditPane({
       ) : selection === "swerve" ? (
         <div className="space-y-6">
           <GyroConfig config={draft.swervedrive} onChange={(updated) => setDraft({ ...draft, swervedrive: updated })} />
-          {demo && <DemoGyroFault demo={demo} />}
+          {demo && <DemoGyroFault demo={demo} onToggle={onToggle} />}
         </div>
       ) : (
         <div className="space-y-4">
@@ -701,15 +755,16 @@ function EditPane({
             config={draft.modules[selection]}
             onChange={(updated) => setDraft(withModule(draft, selection, updated))}
             compact
+            lockedInversions={lockedInversions}
           />
-          {demo && <DemoModuleFaults demo={demo} corner={cornerOf(deployed, selection)} />}
+          {demo && <DemoModuleFaults demo={demo} corner={cornerOf(deployed, selection)} onToggle={onToggle} />}
         </div>
       )}
       <div className="flex justify-end gap-2 border-t border-border pt-3">
-        <Button variant="outline" className="bg-transparent" onClick={onCancel}>
+        <Button variant="outline" className="bg-transparent" onClick={cancel}>
           Cancel
         </Button>
-        <Button disabled={!changed} onClick={() => setConfirm(true)}>
+        <Button disabled={!changed && !faultsChanged} onClick={save}>
           Save
         </Button>
       </div>
@@ -924,6 +979,8 @@ function Wizard({
   const goTo = (id: StageId) => {
     const i = stageIndex(id)
     setEditing(null)
+    // Leaving a tune step stops the tuning that was running, whichever way you leave.
+    if (stage.group === "Tune" && id !== stage.id) live.stopAll()
     update((s) => ({ ...s, stage: id, furthest: Math.max(s.furthest, i) }))
     const el = top.current
     if (el && el.getBoundingClientRect().top < 0) el.scrollIntoView({ block: "start" })
@@ -976,7 +1033,8 @@ function Wizard({
     // Sent to the robot live, or, on a robot without the tuning entry, deployed in the config.
     offsets: p.offsetsRecorded && allPassed(p.aligned) && (liveOffsets || changed.length === 0),
     "tune-azimuth": p.azimuthTuned,
-    "tune-drive": p.driveTuned && p.spinMatches,
+    "tune-drive": p.driveTuned,
+    spin: p.spinMatches,
     finish: false,
   }
 
@@ -1299,7 +1357,6 @@ function Wizard({
                 <PIDFProperties config={state.config.pidfproperties} onChange={(updated) => setConfig({ ...state.config, pidfproperties: updated })} />
               </>
             }
-            extra={<SpinCheck answered={p.spinMatches} onAnswer={(matches) => progress((pr) => ({ ...pr, spinMatches: matches }))} />}
             onSaved={(gains) =>
               update((s) => ({
                 ...s,
@@ -1307,6 +1364,27 @@ function Wizard({
                 progress: { ...s.progress, driveTuned: true },
               }))
             }
+          />
+        </div>
+      )
+      break
+    case "spin":
+      body = (
+        <div className="space-y-4">
+          <StageHeading title="Spin test">Spin the robot in place on the blocks and compare every module with the widget.</StageHeading>
+          <SpinStage
+            demo={demo}
+            answered={p.spinMatches}
+            onAnswer={(matches) => {
+              live.stopAll()
+              if (matches) return progress((pr) => ({ ...pr, spinMatches: true }))
+              // A module that doesn't match goes back to the checks, where clicking it opens its fields.
+              goTo("rotate")
+              toast({
+                title: "The spin didn't match",
+                description: "Click the module that doesn't match to check its location, CAN IDs and inversions.",
+              })
+            }}
           />
         </div>
       )

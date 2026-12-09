@@ -32,14 +32,18 @@ function Toggle({ label, checked, onChange }: { label: string; checked: boolean;
   )
 }
 
-/** The demo robot's hardware faults of the module in one corner, each one a toggle. They change the robot at once. */
-export function DemoModuleFaults({ demo, corner }: { demo: DemoNT; corner: Corner }) {
+/**
+ * The demo robot's hardware faults of the module in one corner, each one a toggle. They change the robot at once;
+ * `onToggle` hears each one, so the pane can undo them on Cancel.
+ */
+export function DemoModuleFaults({ demo, corner, onToggle }: { demo: DemoNT; corner: Corner; onToggle?: (op: DemoOp) => void }) {
   const [, setTick] = useState(0)
   const faults = demo.faultsAt(corner)
   if (!faults) return null
   const change = (op: DemoOp) => {
     demo.change(op)
     setTick((t) => t + 1)
+    onToggle?.(op)
   }
   const others = MODULE_KEYS.filter((c) => c !== corner)
   return (
@@ -71,7 +75,7 @@ export function DemoModuleFaults({ demo, corner }: { demo: DemoNT; corner: Corne
 }
 
 /** The demo robot's gyro fault. */
-export function DemoGyroFault({ demo }: { demo: DemoNT }) {
+export function DemoGyroFault({ demo, onToggle }: { demo: DemoNT; onToggle?: (op: DemoOp) => void }) {
   const [, setTick] = useState(0)
   return (
     <DemoSection>
@@ -81,6 +85,7 @@ export function DemoGyroFault({ demo }: { demo: DemoNT }) {
         onChange={() => {
           demo.change({ kind: "gyro-inverted" })
           setTick((t) => t + 1)
+          onToggle?.({ kind: "gyro-inverted" })
         }}
       />
     </DemoSection>
