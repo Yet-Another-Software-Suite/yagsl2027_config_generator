@@ -63,8 +63,8 @@ import { useToast } from "@/hooks/use-toast"
 import { cn } from "@/lib/utils"
 import { withBasePath } from "@/lib/base-path"
 import type { ConfigData } from "@/lib/types"
-import { DEFAULT_CONFIG, MODULE_KEYS, MODULE_NAMES, type ModuleName, withInversion, withModule } from "@/lib/config-state"
-import { moduleEncoderError } from "@/lib/config-options"
+import { BLANK_CONFIG, MODULE_KEYS, MODULE_NAMES, type ModuleName, withInversion, withModule } from "@/lib/config-state"
+import { sectionProblems } from "@/lib/config-validation"
 import { buildZip, configFiles } from "@/lib/zip-utils"
 import { configFromDrop, configFromPickedFolder, configFromZip } from "@/lib/config-import"
 import { CONFIG_DIR, FRAMEWORKS, type Framework, buildProject, examplesVersion, projectName } from "@/lib/beta-project"
@@ -171,7 +171,7 @@ const INITIAL: BetaState = {
   demo: false,
   framework: "commands2",
   team: "",
-  config: DEFAULT_CONFIG,
+  config: BLANK_CONFIG,
   deployedConfig: null,
   deployCount: 0,
   demoBuiltFrom: null,
@@ -862,12 +862,12 @@ function Wizard({
 
   const canContinue: Record<StageId, boolean> = {
     start: true,
-    physical: true,
-    frontleft: moduleEncoderError(state.config.modules.frontleft) === null,
-    frontright: moduleEncoderError(state.config.modules.frontright) === null,
-    backleft: moduleEncoderError(state.config.modules.backleft) === null,
-    backright: moduleEncoderError(state.config.modules.backright) === null,
-    swerve: true,
+    physical: sectionProblems(state.config, "physical").length === 0,
+    frontleft: sectionProblems(state.config, "frontleft").length === 0,
+    frontright: sectionProblems(state.config, "frontright").length === 0,
+    backleft: sectionProblems(state.config, "backleft").length === 0,
+    backright: sectionProblems(state.config, "backright").length === 0,
+    swerve: sectionProblems(state.config, "swerve").length === 0,
     project: state.deployed && changed.length === 0,
     connect: connected && statesPublished,
     rotate: allPassed(p.rotate),
@@ -936,7 +936,15 @@ function Wizard({
   let body: ReactNode = null
   switch (state.stage) {
     case "start":
-      body = <StartStage onLoad={loadConfig} onNew={() => goTo("physical")} />
+      body = (
+        <StartStage
+          onLoad={loadConfig}
+          onNew={() => {
+            update((s) => ({ ...s, config: BLANK_CONFIG, configDone: [] }))
+            goTo("physical")
+          }}
+        />
+      )
       break
     case "project":
       body = (
@@ -1200,20 +1208,22 @@ function Wizard({
       break
   }
 
-  // The phase's progress, for the bar above the steps.
+  // Each phase's progress, from what's finished rather than which step is open: the bar above the steps and the bars
+  // at the top.
   const count = (results: Partial<Record<ModuleName, CheckResult>>) => MODULE_KEYS.filter((m) => results[m] === "pass").length
-  const phase: { label: string; done: number; total: number } =
-    stage.group === "Configure"
+  const progressOf = (group: (typeof GROUPS)[number]): { label: string; done: number; total: number } =>
+    group === "Configure"
       ? { label: "Configuring the robot", done: configDone.length, total: CONFIG_SECTIONS.length }
-      : stage.group === "Project"
+      : group === "Project"
         ? { label: "Creating the project", done: (state.downloaded || demo ? 1 : 0) + (state.deployed ? 1 : 0) + (connected && statesPublished ? 1 : 0), total: 3 }
-        : stage.group === "Check"
+        : group === "Check"
           ? {
               label: "Verifying the robot",
               done: count(p.rotate) + count(p.wheels) + (p.gyro === "pass" ? 1 : 0) + (p.offsetsRecorded ? 1 : 0) + count(p.aligned),
               total: 14,
             }
           : { label: "Tuning", done: (p.azimuthTuned ? 1 : 0) + (p.driveTuned ? 1 : 0) + (p.spinMatches ? 1 : 0), total: 3 }
+  const phase = progressOf(stage.group)
   const phaseBar = (
     <div className="space-y-1.5" role="progressbar" aria-label={phase.label} aria-valuemin={0} aria-valuemax={phase.total} aria-valuenow={phase.done}>
       <div className="flex items-baseline justify-between gap-2 text-xs">
@@ -1298,6 +1308,16 @@ function Wizard({
           </Collapsible>
         </div>,
       )}
+      {isConfigSection(state.stage) && sectionProblems(state.config, state.stage).length > 0 && (
+        <div className="mt-6 space-y-1.5 rounded-md border border-border p-3">
+          <p className="text-sm font-medium">Before this part is done</p>
+          <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
+            {sectionProblems(state.config, state.stage).map((problem) => (
+              <li key={problem}>{problem}</li>
+            ))}
+          </ul>
+        </div>
+      )}
       {body}
       {editing && live_ && (
         <div className="mt-6">
@@ -1321,12 +1341,11 @@ function Wizard({
       <nav aria-label="Progress" className="space-y-2">
         <ol className="grid grid-cols-4 gap-2">
           {GROUPS.map((group) => {
-            const stages = STAGES.filter((s) => s.group === group)
-            const done = stages.filter((s) => stageIndex(s.id) < index).length
+            const { done, total } = progressOf(group)
             return (
               <li key={group} className="space-y-1">
                 <div className="h-1 overflow-hidden rounded-full bg-muted">
-                  <div className="h-full bg-primary motion-safe:transition-[width] motion-safe:duration-300 motion-safe:ease-out" style={{ width: `${(done / stages.length) * 100}%` }} />
+                  <div className="h-full bg-primary motion-safe:transition-[width] motion-safe:duration-300 motion-safe:ease-out" style={{ width: `${(Math.min(done, total) / total) * 100}%` }} />
                 </div>
                 <p className={cn("font-mono text-[11px] uppercase tracking-wider", group === stage.group ? "text-primary" : "text-muted-foreground")}>
                   {group}

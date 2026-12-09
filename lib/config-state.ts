@@ -110,3 +110,42 @@ export const DEFAULT_CONFIG: ConfigData = {
     angle: { p: 40, i: 0, d: 0.3 },
   },
 }
+
+/** A module with nothing picked yet, for Guided Setup's blank config. */
+function blankModule(): ModuleConfigData {
+  return {
+    drive: { type: "", id: Number.NaN, canbus: "" },
+    angle: { type: "", id: Number.NaN, canbus: "" },
+    inverted: { drive: false, angle: false },
+    absoluteEncoder: { type: "", id: Number.NaN, channel: Number.NaN, canbus: "" },
+    absoluteEncoderOffset: 0,
+    absoluteEncoderInverted: false,
+    location: { front: Number.NaN, left: Number.NaN },
+  }
+}
+
+/**
+ * A config with nothing picked or typed in: empty types and NaN numbers, which the forms show as empty. Guided Setup
+ * starts a new config from it, so every field is chosen on purpose and checked (lib/config-validation.ts).
+ */
+export const BLANK_CONFIG: ConfigData = {
+  swervedrive: {
+    gyro: { type: "", id: Number.NaN, canbus: "" },
+    gyroAxis: "yaw",
+    gyroInvert: false,
+    modules: ["frontleft.json", "frontright.json", "backleft.json", "backright.json"],
+  },
+  modules: {
+    frontleft: blankModule(),
+    frontright: blankModule(),
+    backleft: blankModule(),
+    backright: blankModule(),
+  },
+  physicalproperties: {
+    gearing: {
+      drive: { gearRatio: Number.NaN, diameter: Number.NaN },
+      angle: { gearRatio: Number.NaN },
+    },
+  },
+  pidfproperties: DEFAULT_CONFIG.pidfproperties,
+}

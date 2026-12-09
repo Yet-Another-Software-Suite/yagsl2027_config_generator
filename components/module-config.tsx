@@ -58,7 +58,7 @@ export function ModuleConfig({ moduleName, config, sharedGearing, onChange, comp
       <Section
         title="Drive Motor"
         collapsible={compact}
-        summary={`${motorControllerName(splitMotorType(config.drive.type).controller)} ${motorName(splitMotorType(config.drive.type).motor)}, CAN ID ${config.drive.id}`}
+        summary={config.drive.type ? `${motorControllerName(splitMotorType(config.drive.type).controller)} ${motorName(splitMotorType(config.drive.type).motor)}, CAN ID ${Number.isFinite(config.drive.id) ? config.drive.id : "not set"}` : "Not picked yet"}
       >
         <div className={compact ? "grid gap-4 sm:grid-cols-2" : "grid gap-4 md:grid-cols-4"}>
           <MotorTypeFields
@@ -71,11 +71,11 @@ export function ModuleConfig({ moduleName, config, sharedGearing, onChange, comp
             <Input
               type="number"
               {...selectAllOnFocus}
-              value={config.drive.id}
+              value={Number.isFinite(config.drive.id) ? config.drive.id : ""}
               onChange={(e) =>
                 onChange({
                   ...config,
-                  drive: { ...config.drive, id: Number(e.target.value) },
+                  drive: { ...config.drive, id: e.target.value === "" ? Number.NaN : Number(e.target.value) },
                 })
               }
             />
@@ -95,7 +95,7 @@ export function ModuleConfig({ moduleName, config, sharedGearing, onChange, comp
       <Section
         title="Angle Motor"
         collapsible={compact}
-        summary={`${motorControllerName(splitMotorType(config.angle.type).controller)} ${motorName(splitMotorType(config.angle.type).motor)}, CAN ID ${config.angle.id}`}
+        summary={config.angle.type ? `${motorControllerName(splitMotorType(config.angle.type).controller)} ${motorName(splitMotorType(config.angle.type).motor)}, CAN ID ${Number.isFinite(config.angle.id) ? config.angle.id : "not set"}` : "Not picked yet"}
       >
         <div className={compact ? "grid gap-4 sm:grid-cols-2" : "grid gap-4 md:grid-cols-4"}>
           <MotorTypeFields
@@ -108,11 +108,11 @@ export function ModuleConfig({ moduleName, config, sharedGearing, onChange, comp
             <Input
               type="number"
               {...selectAllOnFocus}
-              value={config.angle.id}
+              value={Number.isFinite(config.angle.id) ? config.angle.id : ""}
               onChange={(e) =>
                 onChange({
                   ...config,
-                  angle: { ...config.angle, id: Number(e.target.value) },
+                  angle: { ...config.angle, id: e.target.value === "" ? Number.NaN : Number(e.target.value) },
                 })
               }
             />
@@ -132,18 +132,22 @@ export function ModuleConfig({ moduleName, config, sharedGearing, onChange, comp
       <Section
         title="Absolute Encoder"
         collapsible={compact}
-        summary={`${encoderName(config.absoluteEncoder.type)}${isAttached ? "" : usesChannel ? `, channel ${config.absoluteEncoder.channel}` : `, CAN ID ${config.absoluteEncoder.id}`}`}
+        summary={
+          config.absoluteEncoder.type
+            ? `${encoderName(config.absoluteEncoder.type)}${isAttached ? "" : usesChannel ? `, channel ${config.absoluteEncoder.channel}` : `, CAN ID ${Number.isFinite(config.absoluteEncoder.id) ? config.absoluteEncoder.id : "not set"}`}`
+            : "Not picked yet"
+        }
         forceOpen={encoderError !== null}
       >
         <div className={compact ? "grid gap-4 sm:grid-cols-2" : "grid gap-4 md:grid-cols-4"}>
           <div className="space-y-2">
             <Label>Connection</Label>
             <Select
-              value={encoderConnection(config.absoluteEncoder.type)}
+              value={config.absoluteEncoder.type ? encoderConnection(config.absoluteEncoder.type) : ""}
               onValueChange={(connection) => setEncoderType(switchEncoderConnection(config.absoluteEncoder.type, connection))}
             >
               <SelectTrigger className="w-full">
-                <SelectValue />
+                <SelectValue placeholder="Pick a connection" />
               </SelectTrigger>
               <SelectContent>
                 {ENCODER_CONNECTIONS.map((connection) => (
@@ -161,9 +165,9 @@ export function ModuleConfig({ moduleName, config, sharedGearing, onChange, comp
 
           <div className="space-y-2">
             <Label>Encoder</Label>
-            <Select value={config.absoluteEncoder.type} onValueChange={setEncoderType}>
+            <Select value={config.absoluteEncoder.type} onValueChange={setEncoderType} disabled={!config.absoluteEncoder.type}>
               <SelectTrigger className="w-full">
-                <SelectValue />
+                <SelectValue placeholder="Pick an encoder" />
               </SelectTrigger>
               <SelectContent>
                 {encodersFor(encoderConnection(config.absoluteEncoder.type)).map((type) => (
@@ -182,13 +186,13 @@ export function ModuleConfig({ moduleName, config, sharedGearing, onChange, comp
               <Input
                 type="number"
                 {...selectAllOnFocus}
-                value={config.absoluteEncoder.id}
+                value={Number.isFinite(config.absoluteEncoder.id) ? config.absoluteEncoder.id : ""}
                 onChange={(e) =>
                   onChange({
                     ...config,
                     absoluteEncoder: {
                       ...config.absoluteEncoder,
-                      id: Number(e.target.value),
+                      id: e.target.value === "" ? Number.NaN : Number(e.target.value),
                     },
                   })
                 }
@@ -201,13 +205,13 @@ export function ModuleConfig({ moduleName, config, sharedGearing, onChange, comp
               <Label>Channel</Label>
               <Input
                 type="number"
-                value={config.absoluteEncoder.channel}
+                value={Number.isFinite(config.absoluteEncoder.channel) ? config.absoluteEncoder.channel : ""}
                 onChange={(e) =>
                   onChange({
                     ...config,
                     absoluteEncoder: {
                       ...config.absoluteEncoder,
-                      channel: Number(e.target.value),
+                      channel: e.target.value === "" ? Number.NaN : Number(e.target.value),
                     },
                   })
                 }
@@ -529,7 +533,7 @@ function MotorTypeFields({ motorType, onChange }: { motorType: string; onChange:
           }}
         >
           <SelectTrigger className="w-full">
-            <SelectValue />
+            <SelectValue placeholder="Pick a controller" />
           </SelectTrigger>
           <SelectContent>
             {MOTOR_CONTROLLERS.map((c) => (
@@ -543,9 +547,9 @@ function MotorTypeFields({ motorType, onChange }: { motorType: string; onChange:
 
       <div className="space-y-2">
         <Label>Motor</Label>
-        <Select value={motor} onValueChange={(next) => onChange(`${controller}_${next}`)}>
+        <Select value={motor} onValueChange={(next) => onChange(`${controller}_${next}`)} disabled={!controller}>
           <SelectTrigger className="w-full">
-            <SelectValue />
+            <SelectValue placeholder="Pick a motor" />
           </SelectTrigger>
           <SelectContent>
             {motors.map((m) => (

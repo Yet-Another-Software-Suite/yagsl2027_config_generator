@@ -53,8 +53,15 @@ export function SwerveWidget({
 }) {
   const onModuleClick = onSelect
   const order = moduleOrder(config)
+  // Until a location is entered (a blank config), a module is drawn in its own corner.
+  const locationOf = (name: ModuleName) => {
+    const { front, left } = config.modules[name].location
+    return Number.isFinite(front) && Number.isFinite(left)
+      ? { front, left }
+      : { front: name.startsWith("front") ? 10 : -10, left: name.endsWith("left") ? 10 : -10 }
+  }
   // Inches to drawing units: the farthest module sits 62 units from the center.
-  const reach = Math.max(1, ...order.map((name) => Math.max(Math.abs(config.modules[name].location.front), Math.abs(config.modules[name].location.left))))
+  const reach = Math.max(1, ...order.map((name) => Math.max(Math.abs(locationOf(name).front), Math.abs(locationOf(name).left))))
   const scale = 62 / reach
   const speeds = [...(current ?? []), ...(desired ?? [])].map((s) => Math.abs(s.velocity))
   const maxSpeed = Math.max(0.5, ...speeds)
@@ -100,7 +107,7 @@ export function SwerveWidget({
           FRONT
         </text>
         {order.map((name, index) => {
-          const { front, left } = config.modules[name].location
+          const { front, left } = locationOf(name)
           const x = -left * scale
           const y = -front * scale
           const state = current?.[index]

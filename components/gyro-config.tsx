@@ -35,7 +35,7 @@ export function GyroConfig({ config, onChange }: GyroConfigProps) {
   }
   // Internal gyros (e.g. the Systemcore's onboard IMU) aren't on CAN, so YAGSL ignores the ID and bus.
   const usesUsb = gyroConnection(config.gyro.type) === "usb"
-  const usesCan = !isCustom && !usesUsb && !config.gyro.type.endsWith("_internal")
+  const usesCan = config.gyro.type !== "" && !isCustom && !usesUsb && !config.gyro.type.endsWith("_internal")
   // Recommend calibrating the gyro when its heading is read from another axis.
   const offYaw = !isCustom && config.gyroAxis !== "yaw"
 
@@ -47,12 +47,12 @@ export function GyroConfig({ config, onChange }: GyroConfigProps) {
           <div className="space-y-2">
             <Label htmlFor="gyro-connection">Connection</Label>
             <Select
-              value={gyroConnection(config.gyro.type)}
+              value={config.gyro.type ? gyroConnection(config.gyro.type) : ""}
               // A connection's first gyro: the CAN, SystemCore and Custom lists don't share any.
               onValueChange={(connection) => setGyroType(gyrosFor(connection)[0])}
             >
               <SelectTrigger id="gyro-connection" className="w-full">
-                <SelectValue />
+                <SelectValue placeholder="Pick a connection" />
               </SelectTrigger>
               <SelectContent>
                 {GYRO_CONNECTIONS.map((connection) => (
@@ -66,9 +66,9 @@ export function GyroConfig({ config, onChange }: GyroConfigProps) {
 
           <div className="space-y-2">
             <Label htmlFor="gyro-type">Gyro</Label>
-            <Select value={config.gyro.type} onValueChange={setGyroType}>
+            <Select value={config.gyro.type} onValueChange={setGyroType} disabled={!config.gyro.type}>
               <SelectTrigger id="gyro-type" className="w-full">
-                <SelectValue />
+                <SelectValue placeholder="Pick a gyro" />
               </SelectTrigger>
               <SelectContent>
                 {gyrosFor(gyroConnection(config.gyro.type)).map((type) => (
@@ -109,11 +109,11 @@ export function GyroConfig({ config, onChange }: GyroConfigProps) {
                   id="gyro-id"
                   type="number"
                   {...selectAllOnFocus}
-                  value={config.gyro.id}
+                  value={Number.isFinite(config.gyro.id) ? config.gyro.id : ""}
                   onChange={(e) =>
                     onChange({
                       ...config,
-                      gyro: { ...config.gyro, id: Number(e.target.value) },
+                      gyro: { ...config.gyro, id: e.target.value === "" ? Number.NaN : Number(e.target.value) },
                     })
                   }
                 />

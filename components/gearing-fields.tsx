@@ -84,7 +84,9 @@ export function useModulePreset(gearing: Gearing, onChange: (gearing: Gearing, p
     setGearing(moduleType, configuration)
   }
 
-  return { moduleType, moduleConfiguration, pickModuleType, pickModuleConfiguration }
+  // Nothing entered yet (Guided Setup starts blank): the pickers show a placeholder instead of "Custom".
+  const blank = ![drive.gearRatio, drive.diameter, angle.gearRatio].every(Number.isFinite)
+  return { moduleType, moduleConfiguration, pickModuleType, pickModuleConfiguration, blank }
 }
 
 interface ModulePresetSelectsProps {
@@ -97,14 +99,14 @@ interface ModulePresetSelectsProps {
 
 /** The Module Type and Module Configuration pickers. */
 export function ModulePresetSelects({ preset, idPrefix, describedBy }: ModulePresetSelectsProps) {
-  const { moduleType, moduleConfiguration, pickModuleType, pickModuleConfiguration } = preset
+  const { moduleType, moduleConfiguration, pickModuleType, pickModuleConfiguration, blank } = preset
   return (
     <div className="grid gap-4 md:grid-cols-2">
       <div className="space-y-2">
         <Label htmlFor={`${idPrefix}-module-type`}>Module Type</Label>
-        <Select value={moduleType?.id ?? CUSTOM} onValueChange={pickModuleType}>
+        <Select value={moduleType?.id ?? (blank ? "" : CUSTOM)} onValueChange={pickModuleType}>
           <SelectTrigger id={`${idPrefix}-module-type`} className="w-full" aria-describedby={describedBy}>
-            <SelectValue />
+            <SelectValue placeholder="Pick a module type" />
           </SelectTrigger>
           <SelectContent>
             <SelectItem value={CUSTOM} disabled>
@@ -126,9 +128,9 @@ export function ModulePresetSelects({ preset, idPrefix, describedBy }: ModulePre
 
       <div className="space-y-2">
         <Label htmlFor={`${idPrefix}-module-configuration`}>Module Configuration</Label>
-        <Select value={moduleConfiguration?.id ?? CUSTOM} onValueChange={pickModuleConfiguration} disabled={!moduleType}>
+        <Select value={moduleConfiguration?.id ?? (blank ? "" : CUSTOM)} onValueChange={pickModuleConfiguration} disabled={!moduleType}>
           <SelectTrigger id={`${idPrefix}-module-configuration`} className="w-full" aria-describedby={describedBy}>
-            <SelectValue />
+            <SelectValue placeholder="Pick a configuration" />
           </SelectTrigger>
           <SelectContent>
             <SelectItem value={CUSTOM} disabled>
@@ -168,8 +170,8 @@ export function GearingInputs({ gearing, onChange, idPrefix }: GearingInputsProp
               id={`${idPrefix}-drive-gear-ratio`}
               type="number"
               step="0.01"
-              value={gearing.drive.gearRatio}
-              onChange={(e) => setDrive({ gearRatio: Number(e.target.value) })}
+              value={Number.isFinite(gearing.drive.gearRatio) ? gearing.drive.gearRatio : ""}
+              onChange={(e) => setDrive({ gearRatio: e.target.value === "" ? Number.NaN : Number(e.target.value) })}
             />
           </div>
 
@@ -180,8 +182,8 @@ export function GearingInputs({ gearing, onChange, idPrefix }: GearingInputsProp
               aria-describedby={`${idPrefix}-wheel-diameter-description`}
               type="number"
               step="0.01"
-              value={gearing.drive.diameter}
-              onChange={(e) => setDrive({ diameter: Number(e.target.value) })}
+              value={Number.isFinite(gearing.drive.diameter) ? gearing.drive.diameter : ""}
+              onChange={(e) => setDrive({ diameter: e.target.value === "" ? Number.NaN : Number(e.target.value) })}
             />
             <p id={`${idPrefix}-wheel-diameter-description`} className="text-sm text-muted-foreground">
               Measure your wheels: worn tread is smaller than the nominal diameter.
@@ -202,8 +204,8 @@ export function GearingInputs({ gearing, onChange, idPrefix }: GearingInputsProp
               id={`${idPrefix}-angle-gear-ratio`}
               type="number"
               step="0.01"
-              value={gearing.angle.gearRatio}
-              onChange={(e) => onChange({ ...gearing, angle: { ...gearing.angle, gearRatio: Number(e.target.value) } })}
+              value={Number.isFinite(gearing.angle.gearRatio) ? gearing.angle.gearRatio : ""}
+              onChange={(e) => onChange({ ...gearing, angle: { ...gearing.angle, gearRatio: e.target.value === "" ? Number.NaN : Number(e.target.value) } })}
             />
           </div>
         </div>

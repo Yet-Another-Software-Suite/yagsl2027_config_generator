@@ -71,6 +71,9 @@ function canbusField(canbus: string): { value: ReactNode; muted: boolean; writeI
 }
 
 // several short numeric/text values grouped onto one line, with a blank after each one to
+// a value not set yet (NaN, in a config started blank) prints empty, leaving its line to fill in by hand
+const shown = (value: ReactNode) => (typeof value === "number" && Number.isNaN(value) ? "" : value)
+
 // write in a different value by hand
 function InlineFields({
   fields,
@@ -86,7 +89,7 @@ function InlineFields({
         {fields.map((f, i) => (
           <span key={i} className="flex items-baseline gap-1.5">
             <span className="shrink-0 text-muted-foreground">{f.label}:</span>
-            <span className={f.muted ? "shrink-0 italic text-muted-foreground" : "shrink-0 font-medium"}>{f.value}</span>
+            <span className={f.muted ? "shrink-0 italic text-muted-foreground" : "shrink-0 font-medium"}>{shown(f.value)}</span>
             <span className="inline-block flex-1 border-b border-foreground/30">&nbsp;</span>
           </span>
         ))}
@@ -98,7 +101,7 @@ function InlineFields({
       {fields.map((f, i) => (
         <span key={i} className="inline-flex items-baseline gap-1.5">
           <span className="text-muted-foreground">{f.label}:</span>
-          <span className={f.muted ? "italic text-muted-foreground" : "font-medium"}>{f.value}</span>
+          <span className={f.muted ? "italic text-muted-foreground" : "font-medium"}>{shown(f.value)}</span>
           <span className="inline-block w-12 border-b border-foreground/30">&nbsp;</span>
         </span>
       ))}
@@ -112,7 +115,7 @@ function LongField({ label, value, muted, writeIn }: { label: string; value: Rea
   return (
     <div className="flex items-baseline gap-1.5 text-sm">
       <span className="shrink-0 text-muted-foreground">{label}:</span>
-      <span className={muted ? "shrink-0 italic text-muted-foreground" : "shrink-0 font-medium"}>{value}</span>
+      <span className={muted ? "shrink-0 italic text-muted-foreground" : "shrink-0 font-medium"}>{shown(value)}</span>
       {writeIn && <span className="inline-block w-1/2 border-b border-foreground/30">&nbsp;</span>}
     </div>
   )
