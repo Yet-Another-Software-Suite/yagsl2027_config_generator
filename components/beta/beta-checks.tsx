@@ -140,7 +140,7 @@ function TestRow({
       <div className="flex items-center gap-3">
         <Icon
           className={cn(
-            "h-4 w-4 shrink-0",
+            "icon-medium h-4 w-4 shrink-0",
             state === "pass" && "text-green-600 dark:text-green-400",
             state === "problem" && "text-destructive",
             state === "active" && "text-primary",

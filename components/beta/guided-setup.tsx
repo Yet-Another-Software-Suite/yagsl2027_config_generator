@@ -571,7 +571,7 @@ export function GuidedSetup() {
   }, [demo])
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="guided-setup min-h-screen bg-background">
       <header className="border-b border-border bg-background">
         <div className="container mx-auto px-4 py-4 md:py-6">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -1029,7 +1029,7 @@ function Wizard({
           ) : (
             <div className="space-y-3 rounded-md border border-green-600/40 bg-green-600/5 p-4">
               <p className="flex items-center gap-2 font-semibold text-green-700 dark:text-green-400">
-                <CircleCheck className="h-5 w-5" /> Verified and tuned.
+                <CircleCheck className="icon-semibold h-5 w-5" /> Verified and tuned.
               </p>
               <div className="flex flex-wrap gap-2">
                 <Button asChild>
@@ -1138,7 +1138,7 @@ function Wizard({
           <GyroConfig config={state.config.swervedrive} onChange={(updated) => setConfig({ ...state.config, swervedrive: updated })} />
           <Collapsible>
             <CollapsibleTrigger className="group flex w-full items-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground">
-              <ChevronRight className="h-4 w-4 motion-safe:transition-transform group-data-[state=open]:rotate-90" aria-hidden="true" />
+              <ChevronRight className="icon-medium h-4 w-4 motion-safe:transition-transform group-data-[state=open]:rotate-90" aria-hidden="true" />
               Advanced
             </CollapsibleTrigger>
             <CollapsibleContent className="mt-4 space-y-6">

@@ -332,3 +332,20 @@
 .tab-changed-dot {
   animation: tab-changed-dot 3s ease-out forwards;
 }
+
+/*
+ * Guided Setup: an icon's stroke follows the weight of the text beside it, 1.5px beside regular text, 1.75px beside
+ * medium and 2px beside semibold. Buttons keep their own 2.5px, which matches their bold labels.
+ */
+.guided-setup svg.lucide {
+  stroke-width: 1.5;
+}
+.guided-setup svg.lucide.icon-medium {
+  stroke-width: 1.75;
+}
+.guided-setup svg.lucide.icon-semibold {
+  stroke-width: 2;
+}
+.guided-setup [data-slot="button"] svg.lucide {
+  stroke-width: 2.5;
+}
