@@ -1377,6 +1377,8 @@ function Wizard({
     </div>
   )
   const live_ = index >= stageIndex("connect") && connected
+  // Modules, the frame and the center open their fields only while checking the robot.
+  const canEdit = live_ && stage.group === "Check"
   // While configuring: the module being filled in is highlighted, the ones already filled in are green.
   const configStatus = Object.fromEntries(
     MODULE_KEYS.map((m) => [m, state.stage === m ? "active" : configDone.includes(m) ? "pass" : "idle"]),
@@ -1447,7 +1449,7 @@ function Wizard({
         </div>
       )}
       {body}
-      {editing && live_ && (
+      {editing && canEdit && (
         <div className="mt-6">
           <EditPane
             key={`${editing.selection}-${editing.problem}`}
@@ -1529,8 +1531,8 @@ function Wizard({
                 <LiveSwerveWidget
                   config={deployed}
                   {...view}
-                  selected={editing?.selection ?? null}
-                  onSelect={(selection) => setEditing((e) => (e?.selection === selection ? null : { selection, problem: null }))}
+                  selected={canEdit ? (editing?.selection ?? null) : null}
+                  onSelect={canEdit ? (selection) => setEditing((e) => (e?.selection === selection ? null : { selection, problem: null })) : undefined}
                 />
               ) : (
                 <SwerveWidget
