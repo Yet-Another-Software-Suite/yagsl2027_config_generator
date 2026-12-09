@@ -59,6 +59,7 @@ import { GyroConfig } from "@/components/gyro-config"
 import { ModuleConfig } from "@/components/module-config"
 import { PhysicalProperties } from "@/components/physical-properties"
 import { CosineCompensationField } from "@/components/drive-advanced"
+import { ProjectControls } from "@/components/beta/project-controls"
 import { PIDFProperties } from "@/components/pidf-properties"
 import { SwerveAlignAnimation } from "@/components/swerve-align-animation"
 import { useToast } from "@/hooks/use-toast"
@@ -1576,6 +1577,7 @@ function Wizard({
               </Button>
             </div>
           </div>
+          <ProjectControls framework={state.framework} />
           <FinalDeployCheck
             config={state.config}
             driveName={live.driveName}
