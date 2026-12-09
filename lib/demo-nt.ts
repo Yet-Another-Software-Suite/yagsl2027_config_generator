@@ -26,7 +26,7 @@ const LOOP_S = 0.02
 
 /** One change to the demo robot's hardware. Doing one twice undoes it. */
 export type DemoOp =
-  | { kind: "encoder-inverted" | "motor-inverted" | "drive-inverted" | "gearing"; corner: Corner }
+  | { kind: "encoder-inverted" | "motor-inverted" | "drive-inverted" | "gearing" | "binding"; corner: Corner }
   | { kind: "swap-modules" | "swap-encoder-ids"; a: Corner; b: Corner }
   | { kind: "gyro-inverted" }
 
@@ -40,6 +40,8 @@ export interface CornerFaults {
   motorInverted: boolean
   driveInverted: boolean
   gearing: boolean
+  /** Built wrong, so it binds: it stops partway around. */
+  binding: boolean
   /** The corner whose module's absolute encoder CAN ID this module's encoder has, if not its own. */
   encoderIdFrom: Corner | null
 }
@@ -74,6 +76,11 @@ interface Physical {
   angle: number
   /** Real wheel travel, meters, forward positive. */
   distance: number
+  /**
+   * A module built wrong binds at this angle (rotations): it can't turn past it, either way round, so it only moves
+   * within the turn below it. Null when it turns freely.
+   */
+  bindStop: number | null
 }
 
 /** What the robot code runs for one module of the config. */
@@ -175,7 +182,7 @@ export class DemoNT extends LiveNT {
 
   /** Turn the module in a corner a full turn counterclockwise, as if by hand. */
   turnModule(corner: Corner, turns = 1) {
-    this.animate(1600, (f) => (this.physical![corner].angle += turns * f))
+    this.animate(1600, (f) => moveAngle(this.physical![corner], turns * f))
   }
 
   /** Point every wheel forward, as if by hand. */
@@ -186,7 +193,10 @@ export class DemoNT extends LiveNT {
     let done = 0
     this.animate(1200, (f) => {
       done += f
-      MODULE_KEYS.forEach((c, i) => (this.physical![c].angle = starts[i] + (ends[i] - starts[i]) * Math.min(1, done)))
+      MODULE_KEYS.forEach((c, i) => {
+        const p = this.physical![c]
+        moveAngle(p, starts[i] + (ends[i] - starts[i]) * Math.min(1, done) - p.angle)
+      })
     })
   }
 
@@ -239,6 +249,7 @@ export class DemoNT extends LiveNT {
       motorInverted: p.angleReversed !== p.base.angleReversed,
       driveInverted: p.driveReversed !== p.base.driveReversed,
       gearing: p.angleRatio !== p.base.angleRatio,
+      binding: p.bindStop !== null,
       encoderIdFrom: idOwner && idOwner !== p ? idOwner.home : null,
     }
   }
@@ -270,6 +281,12 @@ export class DemoNT extends LiveNT {
       case "drive-inverted":
         ph[op.corner].driveReversed = !ph[op.corner].driveReversed
         break
+      case "binding": {
+        // It stops about half a turn on from where it is.
+        const p = ph[op.corner]
+        p.bindStop = p.bindStop === null ? p.angle + 0.5 : null
+        break
+      }
       case "gearing": {
         const p = ph[op.corner]
         p.angleRatio = p.angleRatio === p.base.angleRatio ? p.base.angleRatio * WRONG_RATIO_SCALE : p.base.angleRatio
@@ -475,7 +492,7 @@ export class DemoNT extends LiveNT {
       if (this.enabled) {
         const p = this.find(name, "angle")
         const sign = p.angleReversed !== module.inverted.angle ? -1 : 1
-        p.angle += (sign * r.azimuthSpeed * LOOP_S * angleRatio(this.deployed, name)) / p.angleRatio
+        moveAngle(p, (sign * r.azimuthSpeed * LOOP_S * angleRatio(this.deployed, name)) / p.angleRatio)
       } else r.azimuthSpeed = 0
 
       // The drive wheel: a velocity setpoint with feedforward and feedback, or a voltage for Auto.
@@ -576,6 +593,13 @@ export class DemoNT extends LiveNT {
   }
 }
 
+/** Turn a module, unless it binds: then it stops just short of where it binds. */
+function moveAngle(p: Physical, change: number) {
+  let angle = p.angle + change
+  if (p.bindStop !== null) angle = Math.min(p.bindStop - 0.001, Math.max(p.bindStop - 0.999, angle))
+  p.angle = angle
+}
+
 /** The corner a physical module sits in. */
 function cornerHolding(physical: Record<Corner, Physical>, p: Physical): Corner {
   return (Object.keys(physical) as Corner[]).find((c) => physical[c] === p)!
@@ -601,6 +625,7 @@ function build(config: ConfigData): Record<Corner, Physical> {
       ...base,
       angle: 0,
       distance: 0,
+      bindStop: null,
     }
   }
   // Each module in the corner the config puts it in, unless the config doubles one up.
@@ -628,7 +653,7 @@ function build(config: ConfigData): Record<Corner, Physical> {
 function randomFaults(encodersHaveIds: boolean): DemoOp[] {
   const pick = <T>(list: T[], n: number) => [...list].sort(() => Math.random() - 0.5).slice(0, n)
   const [a, b] = pick(MODULE_KEYS, 2)
-  const kinds = ["encoder-inverted", "motor-inverted", "drive-inverted", "gearing"] as const
+  const kinds = ["encoder-inverted", "motor-inverted", "drive-inverted", "gearing", "binding"] as const
   const ops: DemoOp[] = []
   for (const corner of [a, b]) {
     for (const kind of pick([...kinds], 1 + Math.floor(Math.random() * 2))) ops.push({ kind, corner })

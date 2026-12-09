@@ -90,14 +90,26 @@ function cornerStatuses(deployed: ConfigData, results: Partial<Record<Corner, Ch
   return status
 }
 
-/** Turning modules by hand needs the robot disabled. */
-function DisabledNotice() {
-  const state = useRobotState()
-  if (!state?.enabled) return null
+/** Whether the robot is enabled. The checks only run with it disabled, since they move it by hand. */
+function useEnabled() {
+  return useRobotState()?.enabled === true
+}
+
+/** Shown while the robot is enabled: the checks wait for it to be disabled. */
+function DisabledNotice({ demo }: { demo?: DemoNT }) {
+  const enabled = useEnabled()
+  if (!enabled) return null
   return (
-    <p className="flex items-center gap-2 text-sm text-amber-700 dark:text-amber-400">
-      <CircleAlert className="h-4 w-4" /> Disable the robot before turning anything by hand.
-    </p>
+    <div className="flex flex-wrap items-center gap-3 rounded-md border border-amber-600/40 bg-amber-500/10 px-3 py-2">
+      <p className="flex items-center gap-2 text-sm text-amber-700 dark:text-amber-400">
+        <CircleAlert className="h-4 w-4 shrink-0" /> Disable the robot to run the checks.
+      </p>
+      {demo && (
+        <Button size="sm" variant="outline" className="h-7 bg-transparent" onClick={() => demo.setEnabled(false)}>
+          Disable
+        </Button>
+      )}
+    </div>
   )
 }
 
@@ -240,19 +252,29 @@ function ActiveRotate({ corner, deployed, resetKey, skip, onPass, onProblem, onF
       stage: module,
     }
   }
+  // Stopped partway round and staying there: the module may bind.
+  const [stalled, setStalled] = useState(false)
+  const settledAt = `${Math.round(e)}|${Math.round(m)}`
+  useEffect(() => {
+    setStalled(false)
+    if (problem || !moved || e < 90 || e >= 315) return
+    const id = setTimeout(() => setStalled(true), 2000)
+    return () => clearTimeout(id)
+  }, [settledAt, attempt]) // eslint-disable-line react-hooks/exhaustive-deps
+  const stuck = !problem && stalled
   const passed = !problem && e >= 315 && e <= 405 && Math.abs(m - e) <= 45
 
   useEffect(() => {
     if (passed) onPass(moved)
   }, [passed, onPass, moved])
   useEffect(() => {
-    onProblem(problem !== null)
-  }, [problem !== null, onProblem]) // eslint-disable-line react-hooks/exhaustive-deps
+    onProblem(problem !== null || stuck)
+  }, [problem !== null || stuck, onProblem]) // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <TestRow
       title={CORNER_NAMES[corner]}
-      state={problem ? "problem" : "active"}
+      state={problem || stuck ? "problem" : "active"}
       values={
         <>
           <Value label="motor" value={at >= 0 ? motors[at] : undefined} unit="°" />
@@ -262,6 +284,11 @@ function ActiveRotate({ corner, deployed, resetKey, skip, onPass, onProblem, onF
     >
       {problem ? (
         <Problem text={problem.text} stage={problem.stage} onFix={onFix} />
+      ) : stuck ? (
+        <p className="text-sm text-destructive">
+          It stopped at {e.toFixed(0)}°. If it won't turn any further, the module is binding: check how it's assembled,
+          then retry.
+        </p>
       ) : e > 405 ? (
         <p className="text-sm text-muted-foreground">More than one turn. Retry and stop at one.</p>
       ) : (
@@ -294,11 +321,14 @@ function CornerChecks({
   const active = CORNERS.find((c) => results[c] === undefined)
   const { claim, others } = useClaimed()
   const [problem, setProblem] = useState(false)
-  useWidgetView({ status: cornerStatuses(deployed, results, active, problem) })
+  const enabled = useEnabled()
+  useWidgetView({ status: cornerStatuses(deployed, results, active, problem && !enabled) })
   return (
     <TestList>
       {CORNERS.map((corner) =>
-        corner === active ? (
+        corner === active && enabled ? (
+          <TestRow key={corner} title={CORNER_NAMES[corner]} state="active" values={<span className="text-xs text-muted-foreground">Paused</span>} />
+        ) : corner === active ? (
           <Active
             key={`${corner}-${resetKey}`}
             corner={corner}
@@ -337,7 +367,7 @@ export function RotateCheck(props: {
 }) {
   return (
     <div className="space-y-3">
-      <DisabledNotice />
+      <DisabledNotice demo={props.demo} />
       <CornerChecks {...props} Active={ActiveRotate} passText="Passed" />
     </div>
   )
@@ -401,7 +431,7 @@ export function WheelCheck(props: {
 }) {
   return (
     <div className="space-y-3">
-      <DisabledNotice />
+      <DisabledNotice demo={props.demo} />
       {props.demo && (
         <Button size="sm" variant="secondary" className="h-7" onClick={() => props.demo!.pointForward()}>
           <Hand className="h-3.5 w-3.5" />
@@ -438,9 +468,10 @@ export function GyroCheck({
   useEffect(() => {
     setZero(decodeRotation2d(live.nt.get(topic)) ?? 0)
   }, [attempt, resetKey, live.nt, topic])
+  const enabled = useEnabled()
   const deg = turned ?? 0
-  const problem = deg <= -45
-  const passed = deg >= 45
+  const problem = !enabled && deg <= -45
+  const passed = !enabled && deg >= 45
 
   useEffect(() => {
     if (passed && result !== "pass") onResult()
@@ -454,7 +485,7 @@ export function GyroCheck({
 
   return (
     <div className="space-y-3">
-      <DisabledNotice />
+      <DisabledNotice demo={demo} />
       <TestList>
         <TestRow
           title="Gyro"
@@ -498,10 +529,11 @@ export function OffsetsCheck({
   useNtValue<Uint8Array>(`/Mechanisms/${live.driveName}/states/current`)
   const readings = order.map((m) => live.nt.get<number>(topicsFor(live.driveName, m).encoder))
   const ready = readings.every((r) => typeof r === "number")
+  const enabled = useEnabled()
   useWidgetView({ status: Object.fromEntries(order.map((m) => [m, recorded ? "pass" : "active"])) })
   return (
     <div className="space-y-3">
-      <DisabledNotice />
+      <DisabledNotice demo={demo} />
       {demo && (
         <Button size="sm" variant="secondary" className="h-7" onClick={() => demo.pointForward()}>
           <Hand className="h-3.5 w-3.5" />
@@ -529,7 +561,7 @@ export function OffsetsCheck({
       </TestList>
       <Button
         size="sm"
-        disabled={!ready}
+        disabled={!ready || enabled}
         onClick={() => onRecord(Object.fromEntries(order.map((m, i) => [m, Number((readings[i] as number).toFixed(3))])))}
       >
         {recorded ? "Record again" : "Record offsets"}
@@ -569,6 +601,7 @@ export function AlignCheck({
 
   return (
     <div className="space-y-3">
+      <DisabledNotice demo={demo} />
       {demo && (
         <Button size="sm" variant="secondary" className="h-7" onClick={() => demo.pointForward()}>
           <Hand className="h-3.5 w-3.5" />

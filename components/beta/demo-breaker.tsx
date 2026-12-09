@@ -48,6 +48,7 @@ export function DemoModuleFaults({ demo, corner }: { demo: DemoNT; corner: Corne
       <Toggle label="Azimuth motor reads backwards" checked={faults.motorInverted} onChange={() => change({ kind: "motor-inverted", corner })} />
       <Toggle label="Drive motor reads backwards" checked={faults.driveInverted} onChange={() => change({ kind: "drive-inverted", corner })} />
       <Toggle label="Wrong azimuth gear installed" checked={faults.gearing} onChange={() => change({ kind: "gearing", corner })} />
+      <Toggle label="Built wrong, gets stuck partway around" checked={faults.binding} onChange={() => change({ kind: "binding", corner })} />
       {others.map((c) => (
         <Toggle
           key={`swap-${c}`}
