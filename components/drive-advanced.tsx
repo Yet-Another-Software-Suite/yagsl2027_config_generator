@@ -18,7 +18,6 @@ interface DriveAdvancedSectionProps {
  */
 export function DriveAdvancedSection({ config, onChange }: DriveAdvancedSectionProps) {
   const [open, setOpen] = useState(false)
-  // Written only when it's off: YAGSL turns it on when swervedrive.json leaves it out.
   const cosineCompensation = config.cosineCompensation ?? true
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
@@ -28,6 +27,17 @@ export function DriveAdvancedSection({ config, onChange }: DriveAdvancedSectionP
         {!cosineCompensation && <span className="font-normal">(cosine compensation off)</span>}
       </CollapsibleTrigger>
       <CollapsibleContent className="mt-4 space-y-6">
+        <CosineCompensationField config={config} onChange={onChange} />
+      </CollapsibleContent>
+    </Collapsible>
+  )
+}
+
+/** Turning cosine compensation off, without a collapsible of its own. */
+export function CosineCompensationField({ config, onChange }: DriveAdvancedSectionProps) {
+  // Written only when it's off: YAGSL turns it on when swervedrive.json leaves it out.
+  const cosineCompensation = config.cosineCompensation ?? true
+  return (
         <div>
           <h4 className="text-sm font-medium mb-3 text-muted-foreground">Cosine Compensation</h4>
           <div className="flex items-center space-x-2">
@@ -51,7 +61,5 @@ export function DriveAdvancedSection({ config, onChange }: DriveAdvancedSectionP
             to swervedrive.json.
           </p>
         </div>
-      </CollapsibleContent>
-    </Collapsible>
   )
 }

@@ -58,7 +58,7 @@ import { SiteFooter } from "@/components/site-footer"
 import { GyroConfig } from "@/components/gyro-config"
 import { ModuleConfig } from "@/components/module-config"
 import { PhysicalProperties } from "@/components/physical-properties"
-import { DriveAdvancedSection } from "@/components/drive-advanced"
+import { CosineCompensationField } from "@/components/drive-advanced"
 import { PIDFProperties } from "@/components/pidf-properties"
 import { SwerveAlignAnimation } from "@/components/swerve-align-animation"
 import { useToast } from "@/hooks/use-toast"
@@ -341,11 +341,14 @@ function TuneStage({
   demo,
   onSaved,
   extra,
+  advanced,
 }: {
   mode: TuneMode
   demo: DemoNT | null
   onSaved: (gains: Record<string, number>) => void
   extra?: ReactNode
+  /** Config settings for this step, in one collapsed Advanced section. */
+  advanced?: ReactNode
 }) {
   const live = useLive()
   const t = swerveTopics(live.driveName)
@@ -410,6 +413,15 @@ function TuneStage({
         <Check className="h-4 w-4" />
         Keep these gains
       </Button>
+      {advanced && (
+        <Collapsible className="border-t border-border pt-4">
+          <CollapsibleTrigger className="group flex w-full items-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground">
+            <ChevronRight className="icon-medium h-4 w-4 motion-safe:transition-transform group-data-[state=open]:rotate-90" aria-hidden="true" />
+            Advanced
+          </CollapsibleTrigger>
+          <CollapsibleContent className="mt-4 space-y-6">{advanced}</CollapsibleContent>
+        </Collapsible>
+      )}
       <SafetyDialog
         open={safety}
         onOpenChange={setSafety}
@@ -675,8 +687,6 @@ function EditPane({
       ) : selection === "swerve" ? (
         <div className="space-y-6">
           <GyroConfig config={draft.swervedrive} onChange={(updated) => setDraft({ ...draft, swervedrive: updated })} />
-          <Separator />
-          <DriveAdvancedSection config={draft.swervedrive} onChange={(updated) => setDraft({ ...draft, swervedrive: updated })} />
           {demo && <DemoGyroFault demo={demo} />}
         </div>
       ) : (
@@ -1253,6 +1263,9 @@ function Wizard({
           <TuneStage
             mode="azimuth"
             demo={demo}
+            advanced={
+              <PIDFProperties config={state.config.pidfproperties} onChange={(updated) => setConfig({ ...state.config, pidfproperties: updated })} />
+            }
             onSaved={(gains) =>
               update((s) => ({
                 ...s,
@@ -1271,6 +1284,16 @@ function Wizard({
           <TuneStage
             mode="drive"
             demo={demo}
+            advanced={
+              <>
+                <CosineCompensationField
+                  config={state.config.swervedrive}
+                  onChange={(updated) => setConfig({ ...state.config, swervedrive: updated })}
+                />
+                <Separator />
+                <PIDFProperties config={state.config.pidfproperties} onChange={(updated) => setConfig({ ...state.config, pidfproperties: updated })} />
+              </>
+            }
             extra={<SpinCheck answered={p.spinMatches} onAnswer={(matches) => progress((pr) => ({ ...pr, spinMatches: matches }))} />}
             onSaved={(gains) =>
               update((s) => ({
@@ -1410,17 +1433,6 @@ function Wizard({
         "swerve",
         <div className="space-y-6">
           <GyroConfig config={state.config.swervedrive} onChange={(updated) => setConfig({ ...state.config, swervedrive: updated })} />
-          <Collapsible>
-            <CollapsibleTrigger className="group flex w-full items-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground">
-              <ChevronRight className="icon-medium h-4 w-4 motion-safe:transition-transform group-data-[state=open]:rotate-90" aria-hidden="true" />
-              Advanced
-            </CollapsibleTrigger>
-            <CollapsibleContent className="mt-4 space-y-6">
-              <DriveAdvancedSection config={state.config.swervedrive} onChange={(updated) => setConfig({ ...state.config, swervedrive: updated })} />
-              <Separator />
-              <PIDFProperties config={state.config.pidfproperties} onChange={(updated) => setConfig({ ...state.config, pidfproperties: updated })} />
-            </CollapsibleContent>
-          </Collapsible>
         </div>,
       )}
       {isConfigSection(state.stage) && sectionProblems(state.config, state.stage).length > 0 && (
