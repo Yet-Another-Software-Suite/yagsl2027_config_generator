@@ -57,7 +57,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
  * voltage step, each way, fit the feedforward to how they moved, and get the feedback from an LQR. The gains are
  * then sent to the robot, which uses them at once.
  */
-export function LiveAutoGains({ mode }: { mode: TuneMode }) {
+export function LiveAutoGains({ mode, wheelDiameterInches }: { mode: TuneMode; wheelDiameterInches?: number }) {
   const live = useLive()
   const t = swerveTopics(live.driveName)
   const modules = useModuleNames()
@@ -65,7 +65,10 @@ export function LiveAutoGains({ mode }: { mode: TuneMode }) {
   const running = useNtValue<boolean>(t.command)
   const voltageTopic = useNtValue<boolean>(t[mode].voltageEnabled)
   const state = useRobotState()
-  const [wheelInches, setWheelInches] = useState("4")
+  const [typedWheelInches, setWheelInches] = useState("4")
+  // A diameter from the config, as in Guided Setup, isn't asked for again.
+  const knownWheel = wheelDiameterInches !== undefined && wheelDiameterInches > 0
+  const wheelInches = knownWheel ? String(wheelDiameterInches) : typedWheelInches
   // How long the velocity takes to reach the closed loop: a robot loop in simulation, plus any filtering by the
   // motor controller on a robot.
   const [delayMs, setDelayMs] = useState("20")
@@ -267,7 +270,7 @@ export function LiveAutoGains({ mode }: { mode: TuneMode }) {
             <span className="text-xs text-muted-foreground">ms</span>
           </div>
         )}
-        {needsWheel && (
+        {needsWheel && !knownWheel && (
           <div className="flex items-center gap-1">
             <Label htmlFor={`${mode}-wheel`} className="text-xs">
               Wheel diameter

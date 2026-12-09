@@ -342,9 +342,12 @@ function TuneStage({
   onSaved,
   extra,
   advanced,
+  wheelDiameterInches,
 }: {
   mode: TuneMode
   demo: DemoNT | null
+  /** From the config, so tuning doesn't ask for it again. */
+  wheelDiameterInches?: number
   onSaved: (gains: Record<string, number>) => void
   extra?: ReactNode
   /** Config settings for this step, in one collapsed Advanced section. */
@@ -407,7 +410,7 @@ function TuneStage({
           Stop
         </Button>
       </div>
-      <LiveTunerControls mode={mode} />
+      <LiveTunerControls mode={mode} wheelDiameterInches={wheelDiameterInches} />
       {extra}
       <Button onClick={saveGains}>
         <Check className="h-4 w-4" />
@@ -1285,6 +1288,7 @@ function Wizard({
           <TuneStage
             mode="drive"
             demo={demo}
+            wheelDiameterInches={deployed.physicalproperties.gearing.drive.diameter}
             advanced={
               <>
                 <CosineCompensationField

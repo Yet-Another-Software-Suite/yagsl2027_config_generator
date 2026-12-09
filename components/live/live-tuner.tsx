@@ -698,7 +698,8 @@ function LatestReadings({
 }
 
 /** Everything for tuning one motor: the setpoint, the graph and the gains. */
-export function LiveTunerControls({ mode }: { mode: TuneMode }) {
+/** @param wheelDiameterInches The wheel diameter from the config, so Auto doesn't ask for it. */
+export function LiveTunerControls({ mode, wheelDiameterInches }: { mode: TuneMode; wheelDiameterInches?: number }) {
   return (
     // On a phone on its side, the gains sit beside the graph so both fit on the screen.
     <div className="space-y-3 short:grid short:grid-cols-[3fr_2fr] short:gap-4 short:space-y-0">
@@ -707,7 +708,7 @@ export function LiveTunerControls({ mode }: { mode: TuneMode }) {
         <LiveTrace mode={mode} />
       </div>
       <div className="min-w-0 space-y-3">
-        <LiveAutoGains mode={mode} />
+        <LiveAutoGains mode={mode} wheelDiameterInches={wheelDiameterInches} />
         <LiveGains mode={mode} />
         <ClosedLoopPeriod mode={mode} />
         <p className="text-xs text-muted-foreground">
