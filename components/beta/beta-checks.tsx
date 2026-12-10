@@ -250,6 +250,33 @@ function useStrays(motors: (number | undefined)[], encoders: (number | undefined
   return MODULE_KEYS.filter((m, i) => m !== module && (moved(i) || moved(MODULE_KEYS.length + i)))
 }
 
+/**
+ * How many turns one reading has counted, large, with a bar of TURNS segments that fills as the module turns: easy to
+ * watch while turning, so a count running ahead of or behind the other shows early.
+ */
+function TurnCounter({ label, degrees, problem }: { label: string; degrees: number | undefined; problem: boolean }) {
+  const turns = (degrees ?? 0) / 360
+  return (
+    <div className="min-w-0 flex-1 space-y-1.5">
+      <p className="text-xs text-muted-foreground">{label}</p>
+      <p className="font-mono text-3xl font-semibold tabular-nums leading-none">
+        {degrees === undefined ? "--" : turns.toFixed(1)}
+        <span className="ml-1.5 text-sm font-normal text-muted-foreground">of {TURNS} turns</span>
+      </p>
+      <div className="flex gap-1" aria-hidden="true">
+        {Array.from({ length: TURNS }, (_, i) => (
+          <div key={i} className="h-2.5 flex-1 overflow-hidden rounded-sm bg-muted">
+            <div
+              className={cn("h-full", problem ? "bg-destructive" : "bg-primary")}
+              style={{ width: `${Math.max(0, Math.min(1, turns - i)) * 100}%` }}
+            />
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 function ActiveRotate({ corner, deployed, resetKey, skip, onPass, onProblem, onStray, onFix, demo }: CornerCheckProps) {
   const live = useLive()
   const [attempt, setAttempt] = useState(0)
@@ -327,7 +354,6 @@ function ActiveRotate({ corner, deployed, resetKey, skip, onPass, onProblem, onS
   }, [settledAt, attempt]) // eslint-disable-line react-hooks/exhaustive-deps
   const stuck = !problem && stalled
   const passed = !problem && done && ratioError !== null
-  const turnsDone = Math.max(0, Math.min(TURNS, Math.floor((e + 45) / 360)))
 
   const strays = useStrays(motors, encoders, module, `${corner}-${attempt}-${resetKey}`)
   const strayKey = strays.join()
@@ -353,6 +379,10 @@ function ActiveRotate({ corner, deployed, resetKey, skip, onPass, onProblem, onS
         </>
       }
     >
+      <div className="flex flex-col gap-4 py-1 sm:flex-row">
+        <TurnCounter label="Absolute encoder" degrees={at >= 0 ? encoders[at] : undefined} problem={problem !== null || stuck} />
+        <TurnCounter label="Azimuth motor" degrees={at >= 0 ? motors[at] : undefined} problem={problem !== null || stuck} />
+      </div>
       {problem ? (
         <Problem text={problem.text} stage={problem.stage} onFix={onFix} />
       ) : stuck ? (
@@ -364,7 +394,7 @@ function ActiveRotate({ corner, deployed, resetKey, skip, onPass, onProblem, onS
         <p className="text-sm text-muted-foreground">More than {TURNS} turns. Retry and stop at {TURNS}.</p>
       ) : (
         <p className="text-sm text-muted-foreground">
-          Turn it {TURNS} full turns counterclockwise. {turnsDone} of {TURNS} done.
+          Turn it {TURNS} full turns counterclockwise. Both counts should climb together.
         </p>
       )}
       {strays.length > 0 && (
