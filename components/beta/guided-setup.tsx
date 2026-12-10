@@ -38,7 +38,6 @@ import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Separator } from "@/components/ui/separator"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select"
 import {
@@ -60,7 +59,6 @@ import { ModuleConfig } from "@/components/module-config"
 import { PhysicalProperties } from "@/components/physical-properties"
 import { CosineCompensationField } from "@/components/drive-advanced"
 import { ProjectControls } from "@/components/beta/project-controls"
-import { PIDFProperties } from "@/components/pidf-properties"
 import { SwerveAlignAnimation } from "@/components/swerve-align-animation"
 import { useToast } from "@/hooks/use-toast"
 import { cn } from "@/lib/utils"
@@ -1489,9 +1487,6 @@ function Wizard({
           <TuneStage
             mode="azimuth"
             demo={demo}
-            advanced={
-              <PIDFProperties config={state.config.pidfproperties} onChange={(updated) => setConfig({ ...state.config, pidfproperties: updated })} />
-            }
             onSaved={(gains) =>
               update((s) => ({
                 ...s,
@@ -1512,14 +1507,11 @@ function Wizard({
             demo={demo}
             wheelDiameterInches={deployed.physicalproperties.gearing.drive.diameter}
             advanced={
-              <>
-                <CosineCompensationField
-                  config={state.config.swervedrive}
-                  onChange={(updated) => setConfig({ ...state.config, swervedrive: updated })}
-                />
-                <Separator />
-                <PIDFProperties config={state.config.pidfproperties} onChange={(updated) => setConfig({ ...state.config, pidfproperties: updated })} />
-              </>
+              // Live tuning sets every gain, so only the settings it doesn't touch are here.
+              <CosineCompensationField
+                config={state.config.swervedrive}
+                onChange={(updated) => setConfig({ ...state.config, swervedrive: updated })}
+              />
             }
             onSaved={(gains) =>
               update((s) => ({
