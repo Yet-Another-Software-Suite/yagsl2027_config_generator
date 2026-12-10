@@ -1487,6 +1487,13 @@ function Wizard({
           <TuneStage
             mode="azimuth"
             demo={demo}
+            advanced={
+              // Live tuning sets every gain, so only the settings it doesn't touch are here.
+              <CosineCompensationField
+                config={state.config.swervedrive}
+                onChange={(updated) => setConfig({ ...state.config, swervedrive: updated })}
+              />
+            }
             onSaved={(gains) =>
               update((s) => ({
                 ...s,
