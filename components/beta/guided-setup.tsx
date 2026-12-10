@@ -1775,18 +1775,21 @@ function Wizard({
 
       <Card className="overflow-hidden p-0">
         <WidgetViewContext.Provider value={setView}>
-          {/* On a wide screen, two panes the height of the window, each scrolling on its own. */}
+          {/* On a wide screen, two panes the height of the window. Only the steps pane scrolls, and once it reaches its end the page scrolls on. */}
           <div className="grid lg:h-[calc(100dvh-13rem)] lg:min-h-[560px] lg:grid-cols-2">
-            <aside className="flex justify-center p-4 md:p-6 lg:min-h-0 lg:items-start lg:overflow-y-auto lg:overscroll-contain lg:border-r lg:border-border">
+            {/* The widget scales to fit the pane, so the pane never scrolls. */}
+            <aside className="flex justify-center p-4 md:p-6 lg:min-h-0 lg:overflow-hidden lg:border-r lg:border-border">
               {live_ ? (
                 <LiveSwerveWidget
                   config={deployed}
                   {...view}
+                  className="lg:h-full"
                   selected={canEdit ? (editing?.selection ?? null) : null}
                   onSelect={canEdit ? (selection) => setEditing((e) => (e?.selection === selection ? null : { selection, problem: null })) : undefined}
                 />
               ) : (
                 <SwerveWidget
+                  className="lg:h-full"
                   config={state.config}
                   status={configStatus}
                   selected={index > 0 && index < stageIndex("project") ? (state.stage as WidgetSelection) : null}
@@ -1796,7 +1799,7 @@ function Wizard({
             </aside>
             <div className="min-w-0 lg:flex lg:min-h-0 lg:flex-col">
               <div className="border-b border-border px-4 py-3 md:px-6">{phaseBar}</div>
-              <div className="p-4 md:p-6 lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:overscroll-contain">{content}</div>
+              <div className="p-4 md:p-6 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">{content}</div>
               <div className="border-t border-border bg-card px-4 py-3 md:px-6">{nav}</div>
             </div>
           </div>
