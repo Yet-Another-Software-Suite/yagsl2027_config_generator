@@ -53,7 +53,7 @@ export function ProjectControls({ framework }: { framework: "commands2" | "comma
           </Row>
           <Row keys={["A"]}>
             Switches how the right stick turns the robot, between two modes. Spin mode, the first, uses the stick&apos;s
-            left and right to set how fast the robot spins. Heading mode points the robot the way the stick points. The
+            left and right to set how fast the robot spins. Heading mode, sometimes called clock drive, points the robot the way the stick points. The
             left stick drives the same way in both.
           </Row>
           <Row keys={["X"]}>Hold: drive to 3 m, 3 m facing 180° with PathPlanner.</Row>
