@@ -379,7 +379,7 @@ function ActiveRotate({ corner, deployed, resetKey, skip, onPass, onProblem, onS
         </>
       }
     >
-      <div className="flex flex-col gap-4 py-1 sm:flex-row">
+      <div className="flex flex-col gap-3 py-1">
         <TurnCounter label="Absolute encoder" degrees={at >= 0 ? encoders[at] : undefined} problem={problem !== null || stuck} />
         <TurnCounter label="Azimuth motor" degrees={at >= 0 ? motors[at] : undefined} problem={problem !== null || stuck} />
       </div>
