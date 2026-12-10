@@ -9,7 +9,7 @@
 // `deployed` is the config the robot is running, which decides what the robot code reads. Each check also sets what
 // the swerve widget beside the steps shows (useWidgetView).
 
-import { useEffect, useMemo, useState, type ReactNode } from "react"
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { ArrowLeft, Circle, CircleAlert, CircleCheck, CircleDot, Hand, Pencil, RotateCcw } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
@@ -79,14 +79,24 @@ function useClaimed() {
   return { claim, others }
 }
 
-/** Widget colors: passed corners green, the open one highlighted, a problem red. */
-function cornerStatuses(deployed: ConfigData, results: Partial<Record<Corner, CheckResult>>, active?: Corner, problem = false) {
+/**
+ * Widget colors: passed corners green, the open one highlighted, a problem red. A module that moved while another was
+ * being checked (`strays`) is red too: likely an accident, so it doesn't fail the check, but it's worth seeing.
+ */
+function cornerStatuses(
+  deployed: ConfigData,
+  results: Partial<Record<Corner, CheckResult>>,
+  active?: Corner,
+  problem = false,
+  strays: ModuleName[] = [],
+) {
   const status: Partial<Record<ModuleName, ModuleStatus>> = {}
   for (const corner of CORNERS) {
     const module = moduleAt(deployed, corner)
     if (!module) continue
     status[module] = results[corner] === "pass" ? "pass" : corner === active ? (problem ? "fail" : "active") : "idle"
   }
+  for (const module of strays) status[module] = "fail"
   return status
 }
 
@@ -194,15 +204,53 @@ function Actions({ demoLabel, onDemo, onReset }: { demoLabel?: string; onDemo?: 
 interface CornerCheckProps {
   corner: Corner
   deployed: ConfigData
-  resetKey: number
+  resetKey: number | string
   skip: ModuleName[]
   onPass: (module: ModuleName | null) => void
   onProblem: (problem: boolean) => void
+  /** The other modules that moved during this check, for the widget. */
+  onStray?: (modules: ModuleName[]) => void
   onFix: OnFix
   demo?: DemoNT
 }
 
-function ActiveRotate({ corner, deployed, resetKey, skip, onPass, onProblem, onFix, demo }: CornerCheckProps) {
+/** Full turns asked for in the turn check: several turns make the gear ratio check precise. */
+const TURNS = 4
+const TARGET = 360 * TURNS
+/**
+ * The gear ratio check. The motor and the absolute encoder measure the same turning, so how far the hand wanders
+ * doesn't matter; what's left is backlash, a fixed offset taken up in the first turn, and a degree or so of encoder
+ * error. So it compares how far each moved from the end of the first turn to the end, about three turns, and allows
+ * 0.2% (about 2°). That tells 26.09:1 from 26:1, which differ by 0.35%.
+ */
+const RATIO_TOLERANCE = 0.002
+/** A ratio this far off shows on the first turn, without waiting for all four. */
+const ROUGH_DEGREES = 45
+/** How far another module can move before it shows red, and how long a check waits before watching for that. */
+const STRAY_DEGREES = 30
+const STRAY_GRACE_MS = 1500
+
+/**
+ * The modules, other than `module`, whose motor or absolute encoder moved more than STRAY_DEGREES. The readings are
+ * taken from STRAY_GRACE_MS after the check opens, so a module still settling from the check before it doesn't count.
+ */
+function useStrays(motors: (number | undefined)[], encoders: (number | undefined)[], module: ModuleName | null, key: string) {
+  const [base, setBase] = useState<number[] | null>(null)
+  // No reading yet means it hasn't moved since the check opened.
+  const now = [...motors, ...encoders].map((v) => v ?? 0)
+  const latest = useRef(now)
+  latest.current = now
+  useEffect(() => {
+    setBase(null)
+    const id = setTimeout(() => setBase(latest.current), STRAY_GRACE_MS)
+    return () => clearTimeout(id)
+  }, [key]) // eslint-disable-line react-hooks/exhaustive-deps
+  if (!base) return []
+  const moved = (i: number) => Math.abs(now[i] - base[i]) >= STRAY_DEGREES
+  return MODULE_KEYS.filter((m, i) => m !== module && (moved(i) || moved(MODULE_KEYS.length + i)))
+}
+
+function ActiveRotate({ corner, deployed, resetKey, skip, onPass, onProblem, onStray, onFix, demo }: CornerCheckProps) {
   const live = useLive()
   const [attempt, setAttempt] = useState(0)
   const specs = MODULE_KEYS.flatMap((m) => {
@@ -225,6 +273,16 @@ function ActiveRotate({ corner, deployed, resetKey, skip, onPass, onProblem, onF
   const m = at >= 0 ? (motors[at] ?? 0) : 0
   const e = at >= 0 ? (encoders[at] ?? 0) : 0
 
+  // The readings at the end of the first turn, once backlash is taken up: the precise ratio is measured from here.
+  const [anchor, setAnchor] = useState<{ m: number; e: number } | null>(null)
+  useEffect(() => setAnchor(null), [attempt, module])
+  useEffect(() => {
+    if (!anchor && e >= 360) setAnchor({ m, e })
+  }, [anchor, e, m])
+  const span = anchor ? e - anchor.e : 0
+  const ratioError = anchor && span >= 2 * 360 ? (m - anchor.m) / span - 1 : null
+  const done = e >= TARGET - 90 && e <= TARGET + 90
+
   let problem: { text: string; stage: FixStage } | null = null
   if (moved && moved !== expected) {
     const c = cornerOf(deployed, moved)
@@ -245,14 +303,20 @@ function ActiveRotate({ corner, deployed, resetKey, skip, onPass, onProblem, onF
     problem = { text: "Both read clockwise. If you turned it counterclockwise, invert the motor and the encoder.", stage: module }
   else if (module && e <= -45) problem = { text: "The absolute encoder reads clockwise. Invert it.", stage: module }
   else if (module && m <= -45) problem = { text: "The azimuth motor reads clockwise. Invert it.", stage: module }
-  else if (module && e >= 315 && Math.abs(m - e) > 45) {
+  else if (module && e >= 315 && Math.abs(m - e) > ROUGH_DEGREES) {
     const measured = Number(((angleRatio(deployed, module) * m) / e).toFixed(2))
     problem = {
-      text: `The motor counted ${m.toFixed(0)}° for one turn: an azimuth gear ratio of about ${measured}:1, not ${Number(angleRatio(deployed, module).toFixed(2))}:1.`,
+      text: `The motor counted ${m.toFixed(0)}° for ${(e / 360).toFixed(1)} turns: an azimuth gear ratio of about ${measured}:1, not ${Number(angleRatio(deployed, module).toFixed(2))}:1.`,
+      stage: module,
+    }
+  } else if (module && done && ratioError !== null && Math.abs(ratioError) > RATIO_TOLERANCE) {
+    const configured = angleRatio(deployed, module)
+    problem = {
+      text: `The motor counted ${(m - anchor!.m).toFixed(1)}° while the absolute encoder turned ${span.toFixed(1)}°: an azimuth gear ratio of ${(configured * (1 + ratioError)).toFixed(2)}:1, not ${configured.toFixed(2)}:1.`,
       stage: module,
     }
   }
-  // Stopped partway round and staying there: the module may bind.
+  // Stopped partway round its first turn and staying there: the module may bind. A pause after that is just a regrip.
   const [stalled, setStalled] = useState(false)
   const settledAt = `${Math.round(e)}|${Math.round(m)}`
   useEffect(() => {
@@ -262,7 +326,14 @@ function ActiveRotate({ corner, deployed, resetKey, skip, onPass, onProblem, onF
     return () => clearTimeout(id)
   }, [settledAt, attempt]) // eslint-disable-line react-hooks/exhaustive-deps
   const stuck = !problem && stalled
-  const passed = !problem && e >= 315 && e <= 405 && Math.abs(m - e) <= 45
+  const passed = !problem && done && ratioError !== null
+  const turnsDone = Math.max(0, Math.min(TURNS, Math.floor((e + 45) / 360)))
+
+  const strays = useStrays(motors, encoders, module, `${corner}-${attempt}-${resetKey}`)
+  const strayKey = strays.join()
+  useEffect(() => {
+    onStray?.(strays)
+  }, [strayKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (passed) onPass(moved)
@@ -289,12 +360,19 @@ function ActiveRotate({ corner, deployed, resetKey, skip, onPass, onProblem, onF
           It stopped at {e.toFixed(0)}°. If it won't turn any further, the module is binding: check how it's assembled,
           then retry.
         </p>
-      ) : e > 405 ? (
-        <p className="text-sm text-muted-foreground">More than one turn. Retry and stop at one.</p>
+      ) : e > TARGET + 90 ? (
+        <p className="text-sm text-muted-foreground">More than {TURNS} turns. Retry and stop at {TURNS}.</p>
       ) : (
-        <p className="text-sm text-muted-foreground">Turn it one full turn counterclockwise.</p>
+        <p className="text-sm text-muted-foreground">
+          Turn it {TURNS} full turns counterclockwise. {turnsDone} of {TURNS} done.
+        </p>
       )}
-      <Actions demoLabel="Turn it" onDemo={demo ? () => demo.turnModule(corner) : undefined} onReset={() => setAttempt((a) => a + 1)} />
+      {strays.length > 0 && (
+        <p className="text-sm text-muted-foreground">
+          {strays.map((s) => MODULE_NAMES[s]).join(" and ")} moved too, shown red. Only turn the {CORNER_NAMES[corner].toLowerCase()} module.
+        </p>
+      )}
+      <Actions demoLabel={`Turn it ${TURNS} times`} onDemo={demo ? () => demo.turnModule(corner, TURNS) : undefined} onReset={() => setAttempt((a) => a + 1)} />
     </TestRow>
   )
 }
@@ -311,7 +389,7 @@ function CornerChecks({
 }: {
   deployed: ConfigData
   results: Partial<Record<Corner, CheckResult>>
-  resetKey: number
+  resetKey: number | string
   onResult: (corner: Corner) => void
   onFix: OnFix
   demo?: DemoNT
@@ -321,8 +399,10 @@ function CornerChecks({
   const active = CORNERS.find((c) => results[c] === undefined)
   const { claim, others } = useClaimed()
   const [problem, setProblem] = useState(false)
+  const [strays, setStrays] = useState<ModuleName[]>([])
   const enabled = useEnabled()
-  useWidgetView({ status: cornerStatuses(deployed, results, active, problem && !enabled) })
+  useEffect(() => setStrays([]), [active])
+  useWidgetView({ status: cornerStatuses(deployed, results, active, problem && !enabled, enabled ? [] : strays) })
   return (
     <TestList>
       {CORNERS.map((corner) =>
@@ -341,6 +421,7 @@ function CornerChecks({
               onResult(corner)
             }}
             onProblem={setProblem}
+            onStray={setStrays}
             onFix={onFix}
             demo={demo}
           />
@@ -360,7 +441,7 @@ function CornerChecks({
 export function RotateCheck(props: {
   deployed: ConfigData
   results: Partial<Record<Corner, CheckResult>>
-  resetKey: number
+  resetKey: number | string
   onResult: (corner: Corner) => void
   onFix: OnFix
   demo?: DemoNT
@@ -424,7 +505,7 @@ function ActiveWheel({ corner, deployed, resetKey, skip, onPass, onProblem, onFi
 export function WheelCheck(props: {
   deployed: ConfigData
   results: Partial<Record<Corner, CheckResult>>
-  resetKey: number
+  resetKey: number | string
   onResult: (corner: Corner) => void
   onFix: OnFix
   demo?: DemoNT
@@ -449,7 +530,7 @@ export function GyroCheck({
 }: {
   deployed: ConfigData
   result: CheckResult | undefined
-  resetKey: number
+  resetKey: number | string
   onResult: () => void
   onFix: OnFix
   demo?: DemoNT

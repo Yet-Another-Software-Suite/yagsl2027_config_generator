@@ -1254,6 +1254,10 @@ function Wizard({
     </div>
   )
 
+  // A check starts over from fresh readings after a deploy, and after any demo fault is toggled: a toggled fault
+  // makes a reading jump, which the check would otherwise take for the module being turned.
+  const checkKey = `${state.deployCount}-${state.demoOps?.length ?? 0}`
+
   let body: ReactNode = null
   switch (state.stage) {
     case "start":
@@ -1394,11 +1398,11 @@ function Wizard({
     case "rotate":
       body = (
         <div className="space-y-4">
-          <StageHeading title="Turn each module">One full turn counterclockwise by hand, seen from above, one corner at a time.</StageHeading>
+          <StageHeading title="Turn each module">Four full turns counterclockwise by hand, seen from above, one corner at a time. Four turns check the gear ratio closely.</StageHeading>
           <RotateCheck
             deployed={deployed}
             results={p.rotate}
-            resetKey={state.deployCount}
+            resetKey={checkKey}
             demo={demo ?? undefined}
             onResult={(c) => progress((pr) => ({ ...pr, rotate: { ...pr.rotate, [c]: "pass" } }))}
             onFix={onFix}
@@ -1413,7 +1417,7 @@ function Wizard({
           <WheelCheck
             deployed={deployed}
             results={p.wheels}
-            resetKey={state.deployCount}
+            resetKey={checkKey}
             demo={demo ?? undefined}
             onResult={(c) => progress((pr) => ({ ...pr, wheels: { ...pr.wheels, [c]: "pass" } }))}
             onFix={onFix}
@@ -1428,7 +1432,7 @@ function Wizard({
           <GyroCheck
             deployed={deployed}
             result={p.gyro}
-            resetKey={state.deployCount}
+            resetKey={checkKey}
             demo={demo ?? undefined}
             onResult={() => progress((pr) => ({ ...pr, gyro: "pass" }))}
             onFix={onFix}

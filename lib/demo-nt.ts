@@ -180,9 +180,9 @@ export class DemoNT extends LiveNT {
 
   // ---- Hand motions, for the checks done with the robot disabled ----
 
-  /** Turn the module in a corner a full turn counterclockwise, as if by hand. */
+  /** Turn the module in a corner `turns` full turns counterclockwise, as if by hand. */
   turnModule(corner: Corner, turns = 1) {
-    this.animate(1600, (f) => moveAngle(this.physical![corner], turns * f))
+    this.animate(1200 * turns, (f) => moveAngle(this.physical![corner], turns * f))
   }
 
   /** Point every wheel forward, as if by hand. */
