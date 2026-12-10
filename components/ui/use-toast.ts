@@ -6,6 +6,11 @@ import * as React from 'react'
 import type { ToastActionElement, ToastProps } from '@/components/ui/toast'
 
 const TOAST_LIMIT = 1
+/**
+ * The longest a toast stays up. Radix's own timer pauses while the pointer is over the toast, while it has focus and
+ * while the window is in the background (a file picker), so a toast could stay for minutes. This closes it regardless.
+ */
+const MAX_TOAST_MS = 5000
 const TOAST_REMOVE_DELAY = 1000000
 
 type ToasterToast = ToastProps & {
@@ -160,6 +165,7 @@ function toast({ ...props }: Toast) {
       },
     },
   })
+  setTimeout(dismiss, MAX_TOAST_MS)
 
   return {
     id: id,
