@@ -48,10 +48,13 @@ export function ProjectControls({ framework }: { framework: "commands2" | "comma
       {framework === "commands2" ? (
         <ul className="divide-y divide-border">
           <Row keys={["Left stick"]}>{FIELD_RELATIVE}</Row>
-          <Row keys={["Right stick"]}>Left and right spin the robot, left counterclockwise.</Row>
+          <Row keys={["Right stick"]}>
+            Turns the robot. At first, pushing it left or right sets how fast the robot spins, left counterclockwise.
+          </Row>
           <Row keys={["A"]}>
-            Changes what the right stick does. Press it once, and the robot turns to face the way you point the right
-            stick. Press it again to go back to spinning.
+            Switches how the right stick turns the robot, between two modes. Spin mode, the first, uses the stick&apos;s
+            left and right to set how fast the robot spins. Heading mode points the robot the way the stick points. The
+            left stick drives the same way in both.
           </Row>
           <Row keys={["X"]}>Hold: drive to 3 m, 3 m facing 180° with PathPlanner.</Row>
           <Row keys={["Y"]}>Hold: drive to the same point with YAMS.</Row>
