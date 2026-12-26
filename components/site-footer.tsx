@@ -76,13 +76,30 @@ function IpkDownload() {
  * The footer the YASS web tools share: who made it and its source, then a download of this build as a SystemCore
  * package with how to install it, and its version.
  */
+/** A team that tested the generator on its robot, linked to the team's own website. */
+function TeamLink({ team, href }: { team: string; href: string }) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      aria-label={`Team ${team}'s website`}
+      className="font-medium underline underline-offset-4 transition-colors hover:text-foreground"
+    >
+      {team}
+    </a>
+  )
+}
+
 export function SiteFooter({ className }: { className?: string }) {
   const label = `YAGSL Config Generator v${VERSION}`
   return (
     <footer className={cn("no-print border-t border-border py-6 md:py-8", className)}>
       <div className="container mx-auto flex flex-col items-center justify-between gap-4 px-4 md:flex-row">
         <p className="text-center text-sm leading-loose text-muted-foreground md:text-left">
-          Made with 💚 by nstrike, Rivet, and Yet Another Software Suite, and tested by 8243 and 2399!
+          Made with 💚 by nstrike, Rivet, and Yet Another Software Suite, and tested by{" "}
+          <TeamLink team="8243" href="https://jmhsrobotics.wixsite.com/astrocircuits" /> and{" "}
+          <TeamLink team="2399" href="https://frc2399.org" />!
         </p>
         <a
           href={REPO_URL}
