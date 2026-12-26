@@ -1179,6 +1179,7 @@ function Wizard({
   const changed = changedFiles(state)
   const p = state.progress
   const allPassed = (results: Partial<Record<ModuleName, CheckResult>>) => MODULE_KEYS.every((m) => results[m] === "pass")
+  const allPassedOrSkipped = (results: Partial<Record<ModuleName, CheckResult>>) => MODULE_KEYS.every((m) => results[m] !== undefined)
 
   const canContinue: Record<StageId, boolean> = {
     start: true,
@@ -1190,7 +1191,7 @@ function Wizard({
     swerve: sectionProblems(state.config, "swerve").length === 0,
     project: state.deployed && changed.length === 0,
     connect: connected && statesPublished,
-    rotate: allPassed(p.rotate),
+    rotate: allPassedOrSkipped(p.rotate),
     wheels: allPassed(p.wheels),
     "gyro-check": p.gyro === "pass",
     // Sent to the robot live, or, on a robot without the tuning entry, deployed in the config.
@@ -1398,13 +1399,14 @@ function Wizard({
     case "rotate":
       body = (
         <div className="space-y-4">
-          <StageHeading title="Turn each module">Four full turns counterclockwise by hand, seen from above, one corner at a time. Four turns check the gear ratio closely.</StageHeading>
+          <StageHeading title="Turn each module">Four full turns counterclockwise by hand, seen from above, one corner at a time in any order. Four turns check the gear ratio closely.</StageHeading>
           <RotateCheck
             deployed={deployed}
             results={p.rotate}
             resetKey={checkKey}
             demo={demo ?? undefined}
             onResult={(c) => progress((pr) => ({ ...pr, rotate: { ...pr.rotate, [c]: "pass" } }))}
+            onSkip={(c) => progress((pr) => ({ ...pr, rotate: { ...pr.rotate, [c]: "skip" } }))}
             onFix={onFix}
           />
         </div>

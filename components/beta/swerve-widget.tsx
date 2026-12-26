@@ -10,12 +10,13 @@ import { MODULE_KEYS, type ModuleName } from "@/lib/config-state"
 import { decodeModuleStates, decodeRotation2d, type ModuleState } from "@/lib/beta-telemetry"
 import { useLive, useNtValue } from "@/components/live/live-context"
 
-export type ModuleStatus = "idle" | "active" | "pass" | "fail"
+export type ModuleStatus = "idle" | "active" | "pass" | "skip" | "fail"
 
 const STATUS_CLASS: Record<ModuleStatus, string> = {
   idle: "text-muted-foreground",
   active: "text-primary",
   pass: "text-green-600 dark:text-green-400",
+  skip: "text-amber-600 dark:text-amber-400",
   fail: "text-destructive",
 }
 

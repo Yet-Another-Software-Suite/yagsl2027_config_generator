@@ -11,7 +11,18 @@
 // the swerve widget beside the steps shows (useWidgetView).
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
-import { ArrowLeft, Circle, CircleAlert, CircleCheck, CircleDot, Hand, Pencil, RotateCcw } from "lucide-react"
+import { ArrowLeft, Circle, CircleAlert, CircleCheck, CircleDot, CircleSlash, Hand, Pencil, RotateCcw, SkipForward } from "lucide-react"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import type { ConfigData } from "@/lib/types"
@@ -21,7 +32,8 @@ import { angleRatio, cornerOf, type Corner, type DemoNT } from "@/lib/demo-nt"
 import { useLive, useNtValue, useRobotState } from "@/components/live/live-context"
 import { moduleOrder, useWidgetView, type ModuleStatus, type WidgetSelection } from "@/components/beta/swerve-widget"
 
-export type CheckResult = "pass"
+/** How a check went. A module can be skipped in the turn check, once its risks are acknowledged. */
+export type CheckResult = "pass" | "skip"
 
 /** Where in the config something is set: a module, the physical properties or the swerve drive (gyro). */
 export type FixStage = WidgetSelection
@@ -84,7 +96,7 @@ function useClaimed() {
 }
 
 /**
- * Widget colors: passed corners green, the open one highlighted, a problem red. A module that moved while another was
+ * Widget colors: passed corners green, skipped ones amber, the open one highlighted, a problem red. A module that moved while another was
  * being checked (`strays`) is red too: likely an accident, so it doesn't fail the check, but it's worth seeing.
  */
 function cornerStatuses(
@@ -98,7 +110,8 @@ function cornerStatuses(
   for (const corner of CORNERS) {
     const module = moduleAt(deployed, corner)
     if (!module) continue
-    status[module] = results[corner] === "pass" ? "pass" : corner === active ? (problem ? "fail" : "active") : "idle"
+    const result = results[corner]
+    status[module] = result === "pass" ? "pass" : corner === active ? (problem ? "fail" : "active") : (result ?? "idle")
   }
   for (const module of strays) status[module] = "fail"
   return status
@@ -141,21 +154,34 @@ function TestRow({
   title,
   state,
   values,
+  onOpen,
   children,
 }: {
   title: string
-  state: "pending" | "active" | "pass" | "problem"
+  state: "pending" | "active" | "pass" | "skip" | "problem"
   values?: ReactNode
+  /** Makes the row a button that opens this test. */
+  onOpen?: () => void
   children?: ReactNode
 }) {
-  const Icon = state === "pass" ? CircleCheck : state === "problem" ? CircleAlert : state === "active" ? CircleDot : Circle
+  const Icon =
+    state === "pass" ? CircleCheck : state === "skip" ? CircleSlash : state === "problem" ? CircleAlert : state === "active" ? CircleDot : Circle
+  const Header = onOpen ? "button" : "div"
   return (
-    <li className={cn("px-3 py-2.5", (state === "active" || state === "problem") && "bg-muted/40")}>
-      <div className="flex items-center gap-3">
+    <li className={cn(!onOpen && "px-3 py-2.5", (state === "active" || state === "problem") && "bg-muted/40")}>
+      <Header
+        {...(onOpen && { type: "button" as const, onClick: onOpen })}
+        className={cn(
+          "flex items-center gap-3",
+          onOpen &&
+            "w-full cursor-pointer px-3 py-2.5 text-left outline-none transition-[background-color] hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        )}
+      >
         <Icon
           className={cn(
             "icon-medium h-4 w-4 shrink-0",
             state === "pass" && "text-green-600 dark:text-green-400",
+            state === "skip" && "text-amber-600 dark:text-amber-400",
             state === "problem" && "text-destructive",
             state === "active" && "text-primary",
             state === "pending" && "text-muted-foreground/50",
@@ -163,7 +189,7 @@ function TestRow({
         />
         <span className={cn("text-sm font-medium", state === "pending" && "text-muted-foreground")}>{title}</span>
         <span className="ml-auto flex flex-wrap justify-end gap-x-3">{values}</span>
-      </div>
+      </Header>
       {children && <div className="mt-2 space-y-2 pl-7">{children}</div>}
     </li>
   )
@@ -186,7 +212,7 @@ function Problem({ text, stage, onFix }: { text: string; stage: FixStage; onFix:
   )
 }
 
-function Actions({ demoLabel, onDemo, onReset }: { demoLabel?: string; onDemo?: () => void; onReset: () => void }) {
+function Actions({ demoLabel, onDemo, onReset, children }: { demoLabel?: string; onDemo?: () => void; onReset: () => void; children?: ReactNode }) {
   return (
     <div className="flex flex-wrap gap-2">
       {onDemo && (
@@ -199,7 +225,36 @@ function Actions({ demoLabel, onDemo, onReset }: { demoLabel?: string; onDemo?: 
         <RotateCcw className="h-3.5 w-3.5" />
         Retry
       </Button>
+      {children}
     </div>
+  )
+}
+
+/** Skips a module's turn check, once what goes unchecked is acknowledged. */
+function SkipModule({ corner, onSkip }: { corner: Corner; onSkip: () => void }) {
+  const name = CORNER_NAMES[corner].toLowerCase()
+  return (
+    <AlertDialog>
+      <AlertDialogTrigger asChild>
+        <Button size="sm" variant="ghost" className="h-7">
+          <SkipForward className="h-3.5 w-3.5" />
+          Skip
+        </Button>
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Skip the {name} module?</AlertDialogTitle>
+          <AlertDialogDescription>
+            Nothing will have checked its CAN IDs, inversions, location or azimuth gear ratio. If one is wrong, the module can spin
+            out of control when the robot is enabled in the tuning steps. You can come back and turn it any time before then.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Keep checking</AlertDialogCancel>
+          <AlertDialogAction onClick={onSkip}>I understand, skip it</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   )
 }
 
@@ -212,6 +267,8 @@ interface CornerCheckProps {
   skip: ModuleName[]
   onPass: (module: ModuleName | null) => void
   onProblem: (problem: boolean) => void
+  /** Skips this corner. Without it, the check can't be skipped. */
+  onSkip?: () => void
   /** The other modules that moved during this check, for the widget. */
   onStray?: (modules: ModuleName[]) => void
   onFix: OnFix
@@ -281,7 +338,7 @@ function TurnCounter({ label, degrees, problem }: { label: string; degrees: numb
   )
 }
 
-function ActiveRotate({ corner, deployed, resetKey, skip, onPass, onProblem, onStray, onFix, demo }: CornerCheckProps) {
+function ActiveRotate({ corner, deployed, resetKey, skip, onPass, onProblem, onSkip, onStray, onFix, demo }: CornerCheckProps) {
   const live = useLive()
   const [attempt, setAttempt] = useState(0)
   const specs = MODULE_KEYS.flatMap((m) => {
@@ -439,7 +496,9 @@ function ActiveRotate({ corner, deployed, resetKey, skip, onPass, onProblem, onS
           {accidental.map((s) => MODULE_NAMES[s]).join(" and ")} moved too, shown red. Only turn the {CORNER_NAMES[corner].toLowerCase()} module.
         </p>
       )}
-      <Actions demoLabel={`Turn it ${TURNS} times`} onDemo={demo ? () => demo.turnModule(corner, TURNS) : undefined} onReset={() => setAttempt((a) => a + 1)} />
+      <Actions demoLabel={`Turn it ${TURNS} times`} onDemo={demo ? () => demo.turnModule(corner, TURNS) : undefined} onReset={() => setAttempt((a) => a + 1)}>
+        {onSkip && <SkipModule corner={corner} onSkip={onSkip} />}
+      </Actions>
     </TestRow>
   )
 }
@@ -449,6 +508,7 @@ function CornerChecks({
   results,
   resetKey,
   onResult,
+  onSkip,
   onFix,
   demo,
   Active,
@@ -458,12 +518,16 @@ function CornerChecks({
   results: Partial<Record<Corner, CheckResult>>
   resetKey: number | string
   onResult: (corner: Corner) => void
+  /** Lets corners be checked in any order, by clicking one, or skipped. */
+  onSkip?: (corner: Corner) => void
   onFix: OnFix
   demo?: DemoNT
   Active: (props: CornerCheckProps) => ReactNode
   passText: string
 }) {
-  const active = CORNERS.find((c) => results[c] === undefined)
+  // The corner clicked, until it passes or is skipped. Otherwise the first one left.
+  const [picked, setPicked] = useState<Corner | null>(null)
+  const active = picked && results[picked] !== "pass" ? picked : CORNERS.find((c) => results[c] === undefined)
   const { claim, others } = useClaimed()
   const [problem, setProblem] = useState(false)
   const [strays, setStrays] = useState<ModuleName[]>([])
@@ -485,8 +549,17 @@ function CornerChecks({
             onPass={(module) => {
               claim(corner, module)
               setProblem(false)
+              setPicked(null)
               onResult(corner)
             }}
+            onSkip={
+              onSkip &&
+              (() => {
+                setProblem(false)
+                setPicked(null)
+                onSkip(corner)
+              })
+            }
             onProblem={setProblem}
             onStray={setStrays}
             onFix={onFix}
@@ -496,8 +569,11 @@ function CornerChecks({
           <TestRow
             key={corner}
             title={CORNER_NAMES[corner]}
-            state={results[corner] === "pass" ? "pass" : "pending"}
-            values={results[corner] === "pass" ? <span className="text-xs text-muted-foreground">{passText}</span> : undefined}
+            state={results[corner] ?? "pending"}
+            values={
+              results[corner] && <span className="text-xs text-muted-foreground">{results[corner] === "pass" ? passText : "Skipped"}</span>
+            }
+            onOpen={onSkip && results[corner] !== "pass" ? () => setPicked(corner) : undefined}
           />
         ),
       )}
@@ -510,6 +586,7 @@ export function RotateCheck(props: {
   results: Partial<Record<Corner, CheckResult>>
   resetKey: number | string
   onResult: (corner: Corner) => void
+  onSkip: (corner: Corner) => void
   onFix: OnFix
   demo?: DemoNT
 }) {
