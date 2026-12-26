@@ -82,7 +82,7 @@ export function SiteFooter({ className }: { className?: string }) {
     <footer className={cn("no-print border-t border-border py-6 md:py-8", className)}>
       <div className="container mx-auto flex flex-col items-center justify-between gap-4 px-4 md:flex-row">
         <p className="text-center text-sm leading-loose text-muted-foreground md:text-left">
-          Made with 💚 by nstrike, Rivet, and Yet Another Software Suite
+          Made with 💚 by nstrike, Rivet, and Yet Another Software Suite, and tested by 8243 and 2399!
         </p>
         <a
           href={REPO_URL}
