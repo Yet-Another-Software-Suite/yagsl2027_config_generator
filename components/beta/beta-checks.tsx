@@ -384,6 +384,8 @@ function ActiveRotate({ corner, deployed, resetKey, skip, onPass, onProblem, onS
 
   const strays = useStrays(motors, encoders, module, `${corner}-${attempt}-${resetKey}`)
   const strayKey = strays.join()
+  // A module whose motor or encoder the problem already names didn't move by accident.
+  const accidental = strays.filter((s) => s !== moved && s !== encoderOf)
   useEffect(() => {
     onStray?.(strays)
   }, [strayKey]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -432,9 +434,9 @@ function ActiveRotate({ corner, deployed, resetKey, skip, onPass, onProblem, onS
           Turn it {TURNS} full turns counterclockwise. Both counts should climb together.
         </p>
       )}
-      {strays.length > 0 && (
+      {accidental.length > 0 && (
         <p className="text-sm text-muted-foreground">
-          {strays.map((s) => MODULE_NAMES[s]).join(" and ")} moved too, shown red. Only turn the {CORNER_NAMES[corner].toLowerCase()} module.
+          {accidental.map((s) => MODULE_NAMES[s]).join(" and ")} moved too, shown red. Only turn the {CORNER_NAMES[corner].toLowerCase()} module.
         </p>
       )}
       <Actions demoLabel={`Turn it ${TURNS} times`} onDemo={demo ? () => demo.turnModule(corner, TURNS) : undefined} onReset={() => setAttempt((a) => a + 1)} />
