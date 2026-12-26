@@ -64,8 +64,9 @@ function topicsFor(driveName: string, module: ModuleName) {
   const base = `/Mechanisms/${driveName}/modules/${module}`
   return {
     motor: `${base}/azimuth/mechanism/position`,
-    // The motor's own encoder. The mechanism position is the absolute encoder when the motor closes its loop on it,
-    // as with a CANcoder on a TalonFX or an encoder plugged into the motor controller.
+    // The motor's own encoder, which YAGSL doesn't publish as of 2026.12.18. The mechanism position stands in for it,
+    // but that is the absolute encoder when the motor closes its loop on it, as with a CANcoder on a TalonFX or an
+    // encoder plugged into the motor controller.
     rotor: `${base}/azimuth/rotor/position`,
     encoder: `${base}/encoder`,
     drive: `${base}/drive/measurement/position`,
@@ -341,11 +342,15 @@ function TurnCounter({ label, degrees, problem }: { label: string; degrees: numb
 function ActiveRotate({ corner, deployed, resetKey, skip, onPass, onProblem, onSkip, onStray, onFix, demo }: CornerCheckProps) {
   const live = useLive()
   const [attempt, setAttempt] = useState(0)
+  // Whether the robot publishes the motors' own encoders, so a motor's reading is never its absolute encoder's.
+  const separate = MODULE_KEYS.some((m) => typeof live.nt.get(topicsFor(live.driveName, m).rotor) === "number")
   const specs = MODULE_KEYS.flatMap((m) => {
     const t = topicsFor(live.driveName, m)
     return [
-      // Rotor rotations to degrees of the module, through the azimuth gear ratio.
-      { topic: t.rotor, scale: 360 / angleRatio(deployed, m) },
+      separate
+        ? // Rotor rotations to degrees of the module, through the azimuth gear ratio.
+          { topic: t.rotor, scale: 360 / angleRatio(deployed, m) }
+        : { topic: t.motor, wrap: 1, scale: 360 },
       { topic: t.encoder, wrap: 360 },
     ]
   })
@@ -383,7 +388,9 @@ function ActiveRotate({ corner, deployed, resetKey, skip, onPass, onProblem, onS
   if (moved && moved === encoderOf && moved !== expected) {
     const c = cornerOf(deployed, moved)
     problem = {
-      text: `${MODULE_NAMES[moved]}'s azimuth motor and absolute encoder both turned, so the ${here} module is ${MODULE_NAMES[moved]} in the config, whose location says ${CORNER_NAMES[c].toLowerCase()}.`,
+      text: separate
+        ? `${MODULE_NAMES[moved]}'s azimuth motor and absolute encoder both turned, so the ${here} module is ${MODULE_NAMES[moved]} in the config, whose location says ${CORNER_NAMES[c].toLowerCase()}.`
+        : `The robot read this as ${MODULE_NAMES[moved]}, whose location says ${CORNER_NAMES[c].toLowerCase()}. Either that location is wrong, or the two modules' CAN IDs are swapped: check the absolute encoders' first.`,
       stage: moved,
     }
   } else if (moved && encoderOf && moved !== expected && encoderOf !== expected && expected)
