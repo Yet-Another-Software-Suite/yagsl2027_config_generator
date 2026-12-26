@@ -2,8 +2,9 @@
 
 // Guided Setup's hand checks, a verifier: with the robot disabled, turn each module, roll each wheel and rotate the
 // robot, and check the readings. They go corner by corner, so they can tell which module the robot code thinks moved:
-// a different module means a location in the config is wrong, and a different module's encoder means the absolute
-// encoders' CAN IDs are swapped. When something is wrong, a check says what, and opens the part of the config that
+// a different module means a location in the config is wrong. Turning a module watches its azimuth motor's own encoder
+// and its absolute encoder separately, so when only one of them belongs to a different module, it says which one: the
+// azimuth motors' or the absolute encoders' CAN IDs are swapped. When something is wrong, a check says what, and opens the part of the config that
 // sets it (the same editor as clicking that part of the swerve widget). The checks never change the config themselves.
 //
 // `deployed` is the config the robot is running, which decides what the robot code reads. Each check also sets what
@@ -51,6 +52,9 @@ function topicsFor(driveName: string, module: ModuleName) {
   const base = `/Mechanisms/${driveName}/modules/${module}`
   return {
     motor: `${base}/azimuth/mechanism/position`,
+    // The motor's own encoder. The mechanism position is the absolute encoder when the motor closes its loop on it,
+    // as with a CANcoder on a TalonFX or an encoder plugged into the motor controller.
+    rotor: `${base}/azimuth/rotor/position`,
     encoder: `${base}/encoder`,
     drive: `${base}/drive/measurement/position`,
   }
@@ -283,7 +287,8 @@ function ActiveRotate({ corner, deployed, resetKey, skip, onPass, onProblem, onS
   const specs = MODULE_KEYS.flatMap((m) => {
     const t = topicsFor(live.driveName, m)
     return [
-      { topic: t.motor, wrap: 1, scale: 360 },
+      // Rotor rotations to degrees of the module, through the azimuth gear ratio.
+      { topic: t.rotor, scale: 360 / angleRatio(deployed, m) },
       { topic: t.encoder, wrap: 360 },
     ]
   })
@@ -292,13 +297,19 @@ function ActiveRotate({ corner, deployed, resetKey, skip, onPass, onProblem, onS
   const encoders = MODULE_KEYS.map((_, i) => travel[2 * i + 1])
   const mi = biggest(motors, 90, skip)
   const ni = biggest(encoders, 90, skip)
+  // The module whose azimuth motor turned, and the module whose absolute encoder turned.
   const moved = mi >= 0 ? MODULE_KEYS[mi] : null
   const encoderOf = ni >= 0 ? MODULE_KEYS[ni] : null
   const expected = moduleAt(deployed, corner)
-  const module = moved ?? expected
+  // Both readings on one other module: that module is in this corner. Otherwise the readings that matter are this
+  // corner's module's.
+  const module = moved && moved === encoderOf ? moved : (expected ?? moved ?? encoderOf)
   const at = module ? MODULE_KEYS.indexOf(module) : -1
   const m = at >= 0 ? (motors[at] ?? 0) : 0
   const e = at >= 0 ? (encoders[at] ?? 0) : 0
+  // What each counter shows: the sensor that turned, even on another module.
+  const motorAt = moved ? MODULE_KEYS.indexOf(moved) : at
+  const encoderAt = encoderOf ? MODULE_KEYS.indexOf(encoderOf) : at
 
   // The readings at the end of the first turn, once backlash is taken up: the precise ratio is measured from here.
   const [anchor, setAnchor] = useState<{ m: number; e: number } | null>(null)
@@ -311,15 +322,31 @@ function ActiveRotate({ corner, deployed, resetKey, skip, onPass, onProblem, onS
   const done = e >= TARGET - 90 && e <= TARGET + 90
 
   let problem: { text: string; stage: FixStage } | null = null
-  if (moved && moved !== expected) {
+  const here = CORNER_NAMES[corner].toLowerCase()
+  if (moved && moved === encoderOf && moved !== expected) {
     const c = cornerOf(deployed, moved)
     problem = {
-      text: `The ${CORNER_NAMES[corner].toLowerCase()} module is ${MODULE_NAMES[moved]} in the config, whose location says ${CORNER_NAMES[c].toLowerCase()}.`,
+      text: `${MODULE_NAMES[moved]}'s azimuth motor and absolute encoder both turned, so the ${here} module is ${MODULE_NAMES[moved]} in the config, whose location says ${CORNER_NAMES[c].toLowerCase()}.`,
       stage: moved,
     }
-  } else if (moved && encoderOf && encoderOf !== moved)
+  } else if (moved && encoderOf && moved !== expected && encoderOf !== expected && expected)
     problem = {
-      text: `Its absolute encoder is the one ${MODULE_NAMES[encoderOf]} uses. Check both modules' absolute encoder CAN IDs.`,
+      text: `Wrong azimuth motor and wrong absolute encoder: the motor that turned is ${MODULE_NAMES[moved]}'s and the encoder is ${MODULE_NAMES[encoderOf]}'s. Check the CAN IDs of the ${here} module's motor and encoder.`,
+      stage: expected,
+    }
+  else if (moved && expected && moved !== expected && encoderOf === expected)
+    problem = {
+      text: `Wrong azimuth motor: the absolute encoder is right, but the motor that turned is the one ${MODULE_NAMES[moved]} uses. Check both modules' azimuth motor CAN IDs.`,
+      stage: expected,
+    }
+  else if (moved && expected && moved !== expected)
+    problem = {
+      text: `Wrong azimuth motor, and no absolute encoder turned: the motor that turned is the one ${MODULE_NAMES[moved]} uses. Check the ${here} module's azimuth motor CAN ID, and its encoder's type, CAN ID and wiring.`,
+      stage: expected,
+    }
+  else if (moved && encoderOf && encoderOf !== moved)
+    problem = {
+      text: `Wrong absolute encoder: the azimuth motor is right, but the encoder that turned is the one ${MODULE_NAMES[encoderOf]} uses. Check both modules' absolute encoder CAN IDs.`,
       stage: moved,
     }
   else if (moved === null && encoderOf !== null)
@@ -374,14 +401,22 @@ function ActiveRotate({ corner, deployed, resetKey, skip, onPass, onProblem, onS
       state={problem || stuck ? "problem" : "active"}
       values={
         <>
-          <Value label="motor" value={at >= 0 ? motors[at] : undefined} unit="°" />
-          <Value label="encoder" value={at >= 0 ? encoders[at] : undefined} unit="°" />
+          <Value label="motor" value={motorAt >= 0 ? motors[motorAt] : undefined} unit="°" />
+          <Value label="encoder" value={encoderAt >= 0 ? encoders[encoderAt] : undefined} unit="°" />
         </>
       }
     >
       <div className="flex flex-col gap-3 py-1">
-        <TurnCounter label="Absolute encoder" degrees={at >= 0 ? encoders[at] : undefined} problem={problem !== null || stuck} />
-        <TurnCounter label="Azimuth motor" degrees={at >= 0 ? motors[at] : undefined} problem={problem !== null || stuck} />
+        <TurnCounter
+          label={encoderOf && encoderOf !== module ? `Absolute encoder (${MODULE_NAMES[encoderOf]}'s)` : "Absolute encoder"}
+          degrees={encoderAt >= 0 ? encoders[encoderAt] : undefined}
+          problem={problem !== null || stuck}
+        />
+        <TurnCounter
+          label={moved && moved !== module ? `Azimuth motor (${MODULE_NAMES[moved]}'s)` : "Azimuth motor"}
+          degrees={motorAt >= 0 ? motors[motorAt] : undefined}
+          problem={problem !== null || stuck}
+        />
       </div>
       {problem ? (
         <Problem text={problem.text} stage={problem.stage} onFix={onFix} />
