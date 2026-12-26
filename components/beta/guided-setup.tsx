@@ -128,6 +128,8 @@ interface Progress {
   wheels: Partial<Record<ModuleName, CheckResult>>
   gyro?: CheckResult
   offsetsRecorded: boolean
+  /** Skipped, with the risk acknowledged, rather than recorded and checked. */
+  offsetsSkipped?: boolean
   /** What the recorded offsets depend on (offsetDependencies), so a deploy that leaves it alone keeps them. */
   offsetsFor?: string
   aligned: Partial<Record<ModuleName, CheckResult>>
@@ -1182,6 +1184,7 @@ function Wizard({
   const allPassed = (results: Partial<Record<ModuleName, CheckResult>>) => MODULE_KEYS.every((m) => results[m] === "pass")
   const allPassedOrSkipped = (results: Partial<Record<ModuleName, CheckResult>>) => MODULE_KEYS.every((m) => results[m] !== undefined)
 
+  const offsetsDone = p.offsetsRecorded && allPassed(p.aligned) && (liveOffsets || changed.length === 0)
   const canContinue: Record<StageId, boolean> = {
     start: true,
     physical: sectionProblems(state.config, "physical").length === 0,
@@ -1196,7 +1199,7 @@ function Wizard({
     wheels: allPassed(p.wheels),
     "gyro-check": p.gyro === "pass",
     // Sent to the robot live, or, on a robot without the tuning entry, deployed in the config.
-    offsets: p.offsetsRecorded && allPassed(p.aligned) && (liveOffsets || changed.length === 0),
+    offsets: p.offsetsSkipped === true || offsetsDone,
     "tune-azimuth": p.azimuthTuned,
     "tune-drive": p.driveTuned,
     spin: p.spinMatches,
@@ -1457,7 +1460,9 @@ function Wizard({
             deployed={deployed}
             config={state.config}
             recorded={p.offsetsRecorded}
+            skipped={p.offsetsSkipped === true}
             demo={demo ?? undefined}
+            onSkip={offsetsDone || p.offsetsSkipped ? undefined : () => progress((pr) => ({ ...pr, offsetsSkipped: true }))}
             onRecord={(offsets) => {
               // Straight to the robot, when its modules have the tuning entry.
               if (liveOffsets) for (const m of MODULE_KEYS) if (offsets[m] !== undefined) live.nt.set(offsetTopic(m), offsets[m]!)
@@ -1468,11 +1473,12 @@ function Wizard({
                     MODULE_KEYS.map((m) => [m, { ...s.config.modules[m], absoluteEncoderOffset: offsets[m] ?? s.config.modules[m].absoluteEncoderOffset }]),
                   ) as ConfigData["modules"],
                 }
-                return { ...s, config, progress: { ...s.progress, offsetsRecorded: true, offsetsFor: offsetDependencies(config), aligned: {} } }
+                return { ...s, config, progress: { ...s.progress, offsetsRecorded: true, offsetsSkipped: false, offsetsFor: offsetDependencies(config), aligned: {} } }
               })
             }}
           />
           {p.offsetsRecorded &&
+            !p.offsetsSkipped &&
             (!liveOffsets && changed.length > 0 ? (
               <RedeployPanel config={state.config} changed={changed} demo={demo} onDeployed={() => deploy((s) => ({ ...s, progress: { ...s.progress, aligned: {} } }))} />
             ) : (

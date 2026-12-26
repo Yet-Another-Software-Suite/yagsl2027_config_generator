@@ -228,9 +228,8 @@ function Actions({ demoLabel, onDemo, onReset, children }: { demoLabel?: string;
   )
 }
 
-/** Skips a module's turn check, once what goes unchecked is acknowledged. */
-function SkipModule({ corner, onSkip }: { corner: Corner; onSkip: () => void }) {
-  const name = CORNER_NAMES[corner].toLowerCase()
+/** Skips a check, once `risk`, what goes unchecked and what that can do, is acknowledged. */
+function SkipCheck({ title, risk, onSkip }: { title: string; risk: string; onSkip: () => void }) {
   return (
     <AlertDialog>
       <AlertDialogTrigger asChild>
@@ -241,11 +240,8 @@ function SkipModule({ corner, onSkip }: { corner: Corner; onSkip: () => void }) 
       </AlertDialogTrigger>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>Skip the {name} module?</AlertDialogTitle>
-          <AlertDialogDescription>
-            Nothing will have checked its CAN IDs, inversions, location or azimuth gear ratio. If one is wrong, the module can spin
-            out of control when the robot is enabled in the tuning steps. You can come back and turn it any time before then.
-          </AlertDialogDescription>
+          <AlertDialogTitle>{title}</AlertDialogTitle>
+          <AlertDialogDescription>{risk}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Keep checking</AlertDialogCancel>
@@ -512,7 +508,13 @@ function ActiveRotate({ corner, deployed, resetKey, skip, onPass, onProblem, onS
         </p>
       )}
       <Actions demoLabel={`Turn it ${TURNS} times`} onDemo={demo ? () => demo.turnModule(corner, TURNS) : undefined} onReset={() => setAttempt((a) => a + 1)}>
-        {onSkip && <SkipModule corner={corner} onSkip={onSkip} />}
+        {onSkip && (
+          <SkipCheck
+            title={`Skip the ${here} module?`}
+            risk="Nothing will have checked its CAN IDs, inversions, location or azimuth gear ratio. If one is wrong, the module can spin out of control when the robot is enabled in the tuning steps. You can come back and turn it any time before then."
+            onSkip={onSkip}
+          />
+        )}
       </Actions>
     </TestRow>
   )
@@ -756,12 +758,17 @@ export function OffsetsCheck({
   deployed,
   config,
   recorded,
+  skipped,
   onRecord,
+  onSkip,
   demo,
 }: {
   deployed: ConfigData
   config: ConfigData
   recorded: boolean
+  skipped: boolean
+  /** Skips the offsets. Left out once they're recorded and checked. */
+  onSkip?: () => void
   onRecord: (offsets: Partial<Record<ModuleName, number>>) => void
   demo?: DemoNT
 }) {
@@ -771,8 +778,18 @@ export function OffsetsCheck({
   useNtValue<Uint8Array>(`/Mechanisms/${live.driveName}/states/current`)
   const readings = order.map((m) => live.nt.get<number>(topicsFor(live.driveName, m).encoder))
   const ready = readings.every((r) => typeof r === "number")
+  // The azimuth motor's own encoder as the module's angle. Without rotor/position, the mechanism position is it, unless the
+  // motor closes its loop on the absolute encoder.
+  const relative = order.map((m) => {
+    const t = topicsFor(live.driveName, m)
+    const rotor = live.nt.get<number>(t.rotor)
+    if (typeof rotor === "number") return wrapDegrees((rotor * 360) / angleRatio(deployed, m))
+    const mechanism = live.nt.get<number>(t.motor)
+    return typeof mechanism === "number" && !sharesEncoderWithMotor(deployed.modules[m]) ? wrapDegrees(mechanism * 360) : undefined
+  })
   const enabled = useEnabled()
-  useWidgetView({ status: Object.fromEntries(order.map((m) => [m, recorded ? "pass" : "active"])) })
+  const state = skipped ? "skip" : recorded ? "pass" : "active"
+  useWidgetView({ status: Object.fromEntries(order.map((m) => [m, state])) })
   return (
     <div className="space-y-3">
       <DisabledNotice demo={demo} />
@@ -787,11 +804,14 @@ export function OffsetsCheck({
           <TestRow
             key={m}
             title={MODULE_NAMES[m]}
-            state={recorded ? "pass" : "active"}
+            state={state}
             values={
               <>
                 <span className="font-mono text-xs text-muted-foreground">
-                  reading <span className="text-foreground">{typeof readings[i] === "number" ? `${offsetFrom(readings[i] as number).toFixed(3)}°` : "--"}</span>
+                  absolute <span className="text-foreground">{typeof readings[i] === "number" ? `${offsetFrom(readings[i] as number).toFixed(3)}°` : "--"}</span>
+                </span>
+                <span className="font-mono text-xs text-muted-foreground">
+                  relative <span className="text-foreground">{relative[i] === undefined ? "--" : `${relative[i]!.toFixed(3)}°`}</span>
                 </span>
                 <span className="font-mono text-xs text-muted-foreground">
                   offset <span className="text-foreground">{config.modules[m].absoluteEncoderOffset}°</span>
@@ -801,13 +821,32 @@ export function OffsetsCheck({
           />
         ))}
       </TestList>
-      <Button
-        size="sm"
-        disabled={!ready || enabled}
-        onClick={() => onRecord(Object.fromEntries(order.map((m, i) => [m, offsetFrom(readings[i] as number)])))}
-      >
-        {recorded ? "Record again" : "Record offsets"}
-      </Button>
+      {ready && relative.some((r) => r === undefined) && (
+        <p className="text-sm text-muted-foreground">
+          The robot doesn&apos;t send every motor&apos;s relative encoder. That needs a YAGSL newer than 2026.12.18.
+        </p>
+      )}
+      {skipped && (
+        <p className="text-sm text-amber-700 dark:text-amber-400">
+          Skipped. The robot uses the offsets it was deployed with. You can still record them.
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <Button
+          size="sm"
+          disabled={!ready || enabled}
+          onClick={() => onRecord(Object.fromEntries(order.map((m, i) => [m, offsetFrom(readings[i] as number)])))}
+        >
+          {recorded ? "Record again" : "Record offsets"}
+        </Button>
+        {onSkip && (
+          <SkipCheck
+            title="Skip the wheel offsets?"
+            risk="Nothing will have checked that the robot knows which way its wheels point. If an offset is wrong, that wheel points the wrong way, and the robot can drive somewhere you don't expect or fight itself when it's enabled. You can come back and record them any time."
+            onSkip={onSkip}
+          />
+        )}
+      </div>
     </div>
   )
 }
