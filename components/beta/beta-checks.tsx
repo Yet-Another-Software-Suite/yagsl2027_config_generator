@@ -753,6 +753,9 @@ function offsetFrom(reading: number): number {
   return wrapped === 360 ? 0 : wrapped
 }
 
+/** How long the robot gets to use new offsets before the relative encoders are lined up with its wheel angles. */
+const LINE_UP_AFTER_MS = 1500
+
 /** With every wheel pointing forward, read each absolute encoder to record as its offset. */
 export function OffsetsCheck({
   deployed,
@@ -774,19 +777,33 @@ export function OffsetsCheck({
 }) {
   const live = useLive()
   const order = moduleOrder(deployed)
-  // Re-render with each new reading.
-  useNtValue<Uint8Array>(`/Mechanisms/${live.driveName}/states/current`)
+  // Each new reading renders this again.
+  const raw = useNtValue<Uint8Array>(`/Mechanisms/${live.driveName}/states/current`)
   const readings = order.map((m) => live.nt.get<number>(topicsFor(live.driveName, m).encoder))
   const ready = readings.every((r) => typeof r === "number")
   // The azimuth motor's own encoder as the module's angle. Without rotor/position, the mechanism position is it, unless the
   // motor closes its loop on the absolute encoder.
-  const relative = order.map((m) => {
+  const motor = order.map((m) => {
     const t = topicsFor(live.driveName, m)
     const rotor = live.nt.get<number>(t.rotor)
-    if (typeof rotor === "number") return wrapDegrees((rotor * 360) / angleRatio(deployed, m))
+    if (typeof rotor === "number") return (rotor * 360) / angleRatio(deployed, m)
     const mechanism = live.nt.get<number>(t.motor)
-    return typeof mechanism === "number" && !sharesEncoderWithMotor(deployed.modules[m]) ? wrapDegrees(mechanism * 360) : undefined
+    return typeof mechanism === "number" && !sharesEncoderWithMotor(deployed.modules[m]) ? mechanism * 360 : undefined
   })
+  // A relative encoder counts from wherever it was, so it's lined up with the wheel's angle here, again after each change
+  // of offsets. It then reads 0° with the wheel forward if the offset is right, and follows the wheel from there.
+  const latest = useRef<(number | null)[]>([])
+  const angles = decodeModuleStates(raw)
+  latest.current = order.map((_, i) => (motor[i] !== undefined && angles?.[i] ? motor[i]! - (angles[i].angle * 180) / Math.PI : null))
+  const [zeros, setZeros] = useState<(number | null)[]>([])
+  const seen = latest.current.every((z) => z !== null)
+  const offsets = order.map((m) => config.modules[m].absoluteEncoderOffset).join()
+  useEffect(() => {
+    setZeros([])
+    const id = setTimeout(() => setZeros(latest.current), LINE_UP_AFTER_MS)
+    return () => clearTimeout(id)
+  }, [offsets, recorded, seen])
+  const relative = order.map((_, i) => (motor[i] !== undefined && typeof zeros[i] === "number" ? wrapDegrees(motor[i]! - zeros[i]!) : undefined))
   const enabled = useEnabled()
   const state = skipped ? "skip" : recorded ? "pass" : "active"
   useWidgetView({ status: Object.fromEntries(order.map((m) => [m, state])) })
@@ -821,7 +838,7 @@ export function OffsetsCheck({
           />
         ))}
       </TestList>
-      {ready && relative.some((r) => r === undefined) && (
+      {ready && motor.some((r) => r === undefined) && (
         <p className="text-sm text-muted-foreground">
           The robot doesn&apos;t send every motor&apos;s relative encoder. That needs a YAGSL newer than 2026.12.18.
         </p>
