@@ -741,6 +741,16 @@ export function GyroCheck({
 
 // ---- Offsets ----
 
+/**
+ * An encoder reading as the offset to record: the same angle from 0 to 360, to 3 decimals. YAMS works out the reading of
+ * an encoder on the motor controller as the wheel's angle plus the offset it already has, so it can be below 0 or past
+ * 360, and REV's SPARKs only take an offset of 0 to 1 rotation.
+ */
+function offsetFrom(reading: number): number {
+  const wrapped = Number((((reading % 360) + 360) % 360).toFixed(3))
+  return wrapped === 360 ? 0 : wrapped
+}
+
 /** With every wheel pointing forward, read each absolute encoder to record as its offset. */
 export function OffsetsCheck({
   deployed,
@@ -781,10 +791,10 @@ export function OffsetsCheck({
             values={
               <>
                 <span className="font-mono text-xs text-muted-foreground">
-                  reading <span className="text-foreground">{typeof readings[i] === "number" ? `${(readings[i] as number).toFixed(3)}°` : "--"}</span>
+                  reading <span className="text-foreground">{typeof readings[i] === "number" ? `${offsetFrom(readings[i] as number).toFixed(3)}°` : "--"}</span>
                 </span>
                 <span className="font-mono text-xs text-muted-foreground">
-                  offset <span className="text-foreground">{config.modules[m].absoluteEncoderOffset}</span>
+                  offset <span className="text-foreground">{config.modules[m].absoluteEncoderOffset}°</span>
                 </span>
               </>
             }
@@ -794,13 +804,16 @@ export function OffsetsCheck({
       <Button
         size="sm"
         disabled={!ready || enabled}
-        onClick={() => onRecord(Object.fromEntries(order.map((m, i) => [m, Number((readings[i] as number).toFixed(3))])))}
+        onClick={() => onRecord(Object.fromEntries(order.map((m, i) => [m, offsetFrom(readings[i] as number)])))}
       >
         {recorded ? "Record again" : "Record offsets"}
       </Button>
     </div>
   )
 }
+
+/** How long the robot gets to use new offsets before a module that isn't at 0° is a problem. */
+const ALIGN_AFTER_MS = 3000
 
 /** After deploying the offsets, with the wheels still forward, every module should read about 0°. */
 export function AlignCheck({
@@ -821,6 +834,12 @@ export function AlignCheck({
   const raw = useNtValue<Uint8Array>(`/Mechanisms/${live.driveName}/states/current`)
   const states = useMemo(() => decodeModuleStates(raw), [raw])
   const angles = order.map((_, i) => (states?.[i] ? wrapDegrees((states[i].angle * 180) / Math.PI) : undefined))
+  const [waited, setWaited] = useState(false)
+  useEffect(() => {
+    const id = setTimeout(() => setWaited(true), ALIGN_AFTER_MS)
+    return () => clearTimeout(id)
+  }, [])
+  const off = waited ? order.filter((m, i) => results[m] !== "pass" && angles[i] !== undefined && Math.abs(angles[i]!) > 10) : []
   const backwards = order.some((m, i) => results[m] !== "pass" && angles[i] !== undefined && Math.abs(Math.abs(angles[i]!) - 180) <= 20)
 
   useEffect(() => {
@@ -842,6 +861,18 @@ export function AlignCheck({
       {backwards && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <p className="text-sm text-destructive">A module reads backwards: its bevel gear was on the right when recorded.</p>
+          <Button size="sm" variant="outline" className="h-7 bg-transparent" onClick={onRecordAgain}>
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Record again
+          </Button>
+        </div>
+      )}
+      {!backwards && off.length > 0 && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <p className="text-sm text-destructive">
+            {off.map((m) => MODULE_NAMES[m]).join(" and ")} should read 0° with the {off.length > 1 ? "wheels" : "wheel"} forward. Check
+            that nothing moved, then record again.
+          </p>
           <Button size="sm" variant="outline" className="h-7 bg-transparent" onClick={onRecordAgain}>
             <ArrowLeft className="h-3.5 w-3.5" />
             Record again
