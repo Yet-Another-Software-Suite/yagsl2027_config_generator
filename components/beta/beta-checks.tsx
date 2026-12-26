@@ -28,6 +28,7 @@ import { cn } from "@/lib/utils"
 import type { ConfigData } from "@/lib/types"
 import { MODULE_KEYS, MODULE_NAMES, type ModuleName } from "@/lib/config-state"
 import { decodeModuleStates, decodeRotation2d, useTravel, wrapDegrees } from "@/lib/beta-telemetry"
+import { sharesEncoderWithMotor } from "@/lib/config-options"
 import { angleRatio, cornerOf, type Corner, type DemoNT } from "@/lib/demo-nt"
 import { useLive, useNtValue, useRobotState } from "@/components/live/live-context"
 import { moduleOrder, useWidgetView, type ModuleStatus, type WidgetSelection } from "@/components/beta/swerve-widget"
@@ -86,19 +87,15 @@ function biggest(values: (number | undefined)[], min: number, skip: ModuleName[]
   return best
 }
 
-/** The modules each passed corner found, kept while the page is open. */
-function useClaimed() {
-  const [claimed, setClaimed] = useState<Partial<Record<Corner, ModuleName>>>({})
-  const claim = (corner: Corner, module: ModuleName | null) => {
-    if (module && claimed[corner] !== module) setClaimed((c) => ({ ...c, [corner]: module }))
-  }
-  const others = (corner: Corner) => CORNERS.filter((c) => c !== corner).flatMap((c) => (claimed[c] ? [claimed[c]!] : []))
-  return { claim, others }
+/** The modules whose corners passed. They're done, so moving one again doesn't affect another corner's check. */
+function passedModules(deployed: ConfigData, results: Partial<Record<Corner, CheckResult>>): ModuleName[] {
+  return CORNERS.filter((c) => results[c] === "pass").flatMap((c) => moduleAt(deployed, c) ?? [])
 }
 
 /**
  * Widget colors: passed corners green, skipped ones amber, the open one highlighted, a problem red. A module that moved while another was
- * being checked (`strays`) is red too: likely an accident, so it doesn't fail the check, but it's worth seeing.
+ * being checked (`strays`) is red too: likely an accident, so it doesn't fail the check, but it's worth seeing. One that
+ * already passed stays green, as it often still moves while it's let go.
  */
 function cornerStatuses(
   deployed: ConfigData,
@@ -114,7 +111,7 @@ function cornerStatuses(
     const result = results[corner]
     status[module] = result === "pass" ? "pass" : corner === active ? (problem ? "fail" : "active") : (result ?? "idle")
   }
-  for (const module of strays) status[module] = "fail"
+  for (const module of strays) if (status[module] !== "pass") status[module] = "fail"
   return status
 }
 
@@ -266,7 +263,7 @@ interface CornerCheckProps {
   deployed: ConfigData
   resetKey: number | string
   skip: ModuleName[]
-  onPass: (module: ModuleName | null) => void
+  onPass: () => void
   onProblem: (problem: boolean) => void
   /** Skips this corner. Without it, the check can't be skipped. */
   onSkip?: () => void
@@ -383,12 +380,17 @@ function ActiveRotate({ corner, deployed, resetKey, skip, onPass, onProblem, onS
   const ratioError = anchor && span >= 2 * 360 ? (m - anchor.m) / span - 1 : null
   const done = e >= TARGET - 90 && e <= TARGET + 90
 
+  // Both readings are the absolute encoder: the motor controller closes its loop on it and reports it as its position.
+  // That's fine, but the motor's reading then says nothing about the motor's own direction.
+  const shared = !separate && module !== null && sharesEncoderWithMotor(deployed.modules[module])
   let problem: { text: string; stage: FixStage } | null = null
   const here = CORNER_NAMES[corner].toLowerCase()
   if (moved && moved === encoderOf && moved !== expected) {
     const c = cornerOf(deployed, moved)
     problem = {
-      text: separate
+      text: deployed.modules[moved].absoluteEncoder.type.endsWith("_attached")
+        ? `The robot read this as ${MODULE_NAMES[moved]}, whose location says ${CORNER_NAMES[c].toLowerCase()}. Either that location is wrong, or the two modules' azimuth motor CAN IDs are swapped.`
+        : separate
         ? `${MODULE_NAMES[moved]}'s azimuth motor and absolute encoder both turned, so the ${here} module is ${MODULE_NAMES[moved]} in the config, whose location says ${CORNER_NAMES[c].toLowerCase()}.`
         : `The robot read this as ${MODULE_NAMES[moved]}, whose location says ${CORNER_NAMES[c].toLowerCase()}. Either that location is wrong, or the two modules' CAN IDs are swapped: check the absolute encoders' first.`,
       stage: moved,
@@ -417,6 +419,12 @@ function ActiveRotate({ corner, deployed, resetKey, skip, onPass, onProblem, onS
     problem = { text: "Only an absolute encoder turned. Check the azimuth motor's type and CAN ID.", stage: module ?? "frontleft" }
   else if (moved !== null && encoderOf === null && m >= 90)
     problem = { text: "The absolute encoder didn't turn. Check its type, CAN ID and wiring.", stage: moved }
+  else if (module && shared && e <= -45) problem = { text: "The absolute encoder reads clockwise. Invert it.", stage: module }
+  else if (module && shared && m <= -45)
+    problem = {
+      text: "The azimuth motor controller reads the absolute encoder backwards. Don't invert the motor: YAGSL 2026.12.18 and older don't give the motor controller absoluteEncoderInverted, so this module needs a newer YAGSL.",
+      stage: module,
+    }
   else if (module && e <= -45 && m <= -45)
     problem = { text: "Both read clockwise. If you turned it counterclockwise, invert the motor and the encoder.", stage: module }
   else if (module && e <= -45) problem = { text: "The absolute encoder reads clockwise. Invert it.", stage: module }
@@ -449,14 +457,14 @@ function ActiveRotate({ corner, deployed, resetKey, skip, onPass, onProblem, onS
   const strays = useStrays(motors, encoders, module, `${corner}-${attempt}-${resetKey}`)
   const strayKey = strays.join()
   // A module whose motor or encoder the problem already names didn't move by accident.
-  const accidental = strays.filter((s) => s !== moved && s !== encoderOf)
+  const accidental = strays.filter((s) => s !== moved && s !== encoderOf && !skip.includes(s))
   useEffect(() => {
     onStray?.(strays)
   }, [strayKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (passed) onPass(moved)
-  }, [passed, onPass, moved])
+    if (passed) onPass()
+  }, [passed, onPass])
   useEffect(() => {
     onProblem(problem !== null || stuck)
   }, [problem !== null || stuck, onProblem]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -535,7 +543,6 @@ function CornerChecks({
   // The corner clicked, until it passes or is skipped. Otherwise the first one left.
   const [picked, setPicked] = useState<Corner | null>(null)
   const active = picked && results[picked] !== "pass" ? picked : CORNERS.find((c) => results[c] === undefined)
-  const { claim, others } = useClaimed()
   const [problem, setProblem] = useState(false)
   const [strays, setStrays] = useState<ModuleName[]>([])
   const enabled = useEnabled()
@@ -552,9 +559,8 @@ function CornerChecks({
             corner={corner}
             deployed={deployed}
             resetKey={resetKey}
-            skip={others(corner)}
-            onPass={(module) => {
-              claim(corner, module)
+            skip={passedModules(deployed, results)}
+            onPass={() => {
               setProblem(false)
               setPicked(null)
               onResult(corner)
@@ -631,8 +637,8 @@ function ActiveWheel({ corner, deployed, resetKey, skip, onPass, onProblem, onFi
   const passed = !problem && d >= 0.05
 
   useEffect(() => {
-    if (passed) onPass(moved)
-  }, [passed, onPass, moved])
+    if (passed) onPass()
+  }, [passed, onPass])
   useEffect(() => {
     onProblem(problem !== null)
   }, [problem !== null, onProblem]) // eslint-disable-line react-hooks/exhaustive-deps

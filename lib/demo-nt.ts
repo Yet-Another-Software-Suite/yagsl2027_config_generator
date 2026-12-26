@@ -574,6 +574,8 @@ export class DemoNT extends LiveNT {
       const position = this.motorPosition(name)
       this.publish(`${base}/encoder`, Number(this.encoderReading(name).toFixed(3)))
       this.publish(`${base}/azimuth/mechanism/position`, position)
+      // YAGSL publishes this only after 2026.12.18. Without it, the checks fall back to the mechanism position.
+      this.publish(`${base}/azimuth/rotor/position`, position * angleRatio(this.deployed!, name))
       this.publish(`${base}/azimuth/mechanism/velocity`, r.azimuthSpeed)
       this.publish(`${base}/azimuth/closedloop/period`, 0.001)
       this.publish(`${base}/azimuth/closedloop/measurementDelay`, 0.001)

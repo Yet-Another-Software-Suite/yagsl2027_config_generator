@@ -232,6 +232,19 @@ export function canbusError(deviceType: string, canbus: string): string | null {
   return `Use the CAN bus number or its CANPort name, such as "1" or "CAN_S1" for CAN_S1, or leave it empty for CAN_S0.`
 }
 
+/**
+ * Whether the azimuth motor controller closes its loop on the module's absolute encoder, as YAGSL does whenever the two
+ * are the same vendor's: an encoder plugged into the motor controller, or a CANcoder with a TalonFX. The motor's
+ * mechanism position is then the absolute encoder's.
+ */
+export function sharesEncoderWithMotor(module: { absoluteEncoder: { type: string }; angle: { type: string } }): boolean {
+  const encoder = module.absoluteEncoder.type
+  const motor = module.angle.type
+  // YAMS can't use a SPARK's analog input as its feedback sensor, so the module reads that one itself.
+  if (encoder.endsWith("_attached")) return !(motor.startsWith("spark") && encoder.startsWith("analog"))
+  return encoder.startsWith("cancoder") && motor.startsWith("talonfx")
+}
+
 /** Whether the motor controller has a data port YAGSL reads an absolute encoder through: a SPARK MAX, SPARK Flex or Nova. */
 export function hasDataPort(motorType: string) {
   return /^(sparkmax|sparkflex|nova)_/.test(motorType)
