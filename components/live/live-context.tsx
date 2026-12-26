@@ -1,11 +1,12 @@
 "use client"
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
-import { LiveNT, decodeControlWord, type ConnectionStatus, type LiveTarget, type RobotState } from "@/lib/live-nt"
+import { LiveNT, decodeControlWord, targetHost, type ConnectionStatus, type LiveTarget, type RobotState } from "@/lib/live-nt"
 
 const MODE_KEY = "yagsl-live-mode"
 const TEAM_KEY = "yagsl-live-team"
 const NAME_KEY = "yagsl-live-drive-name"
+const TARGET_KEY = "yagsl-live-target"
 
 /** NetworkTables paths for a SwerveDrive whose telemetry is named `name`. */
 export function swerveTopics(name: string) {
@@ -90,6 +91,8 @@ interface LiveApi {
   /** Turn every tuning mode off and stop the tuning command. */
   stopAll: () => void
   connectedTarget: LiveTarget | null
+  /** The robot connected to last, kept across refreshes. Never the simulator. */
+  lastTarget: LiveTarget | null
 }
 
 const LiveContext = createContext<LiveApi | null>(null)
@@ -99,6 +102,15 @@ function readStorage(key: string, fallback: string) {
     return window.localStorage.getItem(key) ?? fallback
   } catch {
     return fallback
+  }
+}
+
+function readTarget(): LiveTarget | null {
+  try {
+    const saved = JSON.parse(readStorage(TARGET_KEY, "null")) as LiveTarget | null
+    return saved && targetHost(saved) ? saved : null
+  } catch {
+    return null
   }
 }
 
@@ -121,12 +133,14 @@ export function LiveProvider({ children, nt: givenNt }: { children: ReactNode; n
   const [team, setTeamState] = useState("")
   const [safetyConfirmed, setSafetyConfirmed] = useState(false)
   const [connectedTarget, setConnectedTarget] = useState<LiveTarget | null>(null)
+  const [lastTarget, setLastTarget] = useState<LiveTarget | null>(null)
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
     if (params.has("live") || readStorage(MODE_KEY, "") === "on") setEnabledState(true)
     setDriveNameState(readStorage(NAME_KEY, "swerve") || "swerve")
     setTeamState(readStorage(TEAM_KEY, ""))
+    setLastTarget(readTarget())
   }, [])
 
   const status = useSyncExternalStore(nt.subscribe, () => nt.getStatus(), () => "idle" as ConnectionStatus)
@@ -157,6 +171,10 @@ export function LiveProvider({ children, nt: givenNt }: { children: ReactNode; n
     async (target: LiveTarget, targetHostName: string) => {
       setSafetyConfirmed(false)
       setConnectedTarget(target)
+      if (target.kind !== "sim") {
+        setLastTarget(target)
+        writeStorage(TARGET_KEY, JSON.stringify(target))
+      }
       // Only the names under /Mechanisms, to find the swerve drives, plus the values of the chosen one.
       await nt.connect(targetHostName, valuePrefixes(driveName), [MECHANISMS_PREFIX, TUNING_PREFIX])
     },
@@ -228,8 +246,9 @@ export function LiveProvider({ children, nt: givenNt }: { children: ReactNode; n
       disconnect,
       stopAll,
       connectedTarget,
+      lastTarget,
     }),
-    [enabled, setEnabled, turnOn, nt, status, host, driveName, setDriveName, team, setTeam, safetyConfirmed, connect, disconnect, stopAll, connectedTarget],
+    [enabled, setEnabled, turnOn, nt, status, host, driveName, setDriveName, team, setTeam, safetyConfirmed, connect, disconnect, stopAll, connectedTarget, lastTarget],
   )
 
   return (

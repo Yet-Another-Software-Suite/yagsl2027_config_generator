@@ -78,6 +78,7 @@ import { LiveTunerControls, type TuneMode } from "@/components/live/live-tuner"
 import { LiveSwerveWidget, SwerveWidget, WidgetViewContext, useWidgetView, type WidgetSelection, type WidgetView } from "@/components/beta/swerve-widget"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { BetaDisclaimer, DISCLAIMER_VERSION } from "@/components/beta/beta-disclaimer"
+import { Reconnect } from "@/components/beta/reconnect"
 import { AlignCheck, type CheckResult, GyroCheck, OffsetsCheck, RotateCheck, WheelCheck } from "@/components/beta/beta-checks"
 
 // ---- Stages ----
@@ -1777,6 +1778,8 @@ function Wizard({
           </Button>
         </div>
       </nav>
+
+      {!demo && index > stageIndex("connect") && <Reconnect team={state.team} onSettings={() => goTo("connect")} />}
 
       <Card className="overflow-hidden p-0">
         <WidgetViewContext.Provider value={setView}>
