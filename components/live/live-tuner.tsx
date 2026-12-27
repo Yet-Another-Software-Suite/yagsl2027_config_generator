@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react"
-import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
+import { Bar, CartesianGrid, ComposedChart, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -213,6 +213,8 @@ const WINDOW_SECONDS = 10
 /** The robot loop the SysId graph groups each wheel's samples into. */
 const LOOP_SECONDS = 0.02
 const SAMPLE_MS = 50
+/** Each stator current bar is the average over this long, so there are few enough to tell apart. */
+const CURRENT_BAR_SECONDS = 0.25
 
 // Categorical slots 1 to 4 of the reference chart palette, one per module; the setpoint is a neutral dashed line.
 const SERIES_VARS = ["var(--live-series-1)", "var(--live-series-2)", "var(--live-series-3)", "var(--live-series-4)"]
@@ -287,6 +289,28 @@ function nearestHalfTurn(buffer: Sample[], modules: string[]): Sample[] {
     }
     return shifted
   })
+}
+
+/**
+ * The samples with a `currentBar` on the middle one of each full CURRENT_BAR_SECONDS: the average current over it. A bar
+ * keeps its samples as the graph scrolls, so its height never changes.
+ */
+function withCurrentBars(buffer: Sample[]): Sample[] {
+  const bars = new Map<number, number[]>()
+  buffer.forEach((s, i) => {
+    if (typeof s.current !== "number") return
+    const bar = Math.floor(s.t / CURRENT_BAR_SECONDS)
+    bars.set(bar, [...(bars.get(bar) ?? []), i])
+  })
+  const shown = buffer.slice()
+  const keys = [...bars.keys()]
+  // The first bar is scrolling off and the last is still filling.
+  for (const key of keys.slice(1, -1)) {
+    const at = bars.get(key)!
+    const middle = at[Math.floor(at.length / 2)]
+    shown[middle] = { ...shown[middle], currentBar: at.reduce((sum, i) => sum + buffer[i].current!, 0) / at.length }
+  }
+  return shown
 }
 
 type Sample = { t: number } & Record<string, number | null>
@@ -373,11 +397,14 @@ function SetpointTrace({ mode }: { mode: TuneMode }) {
           sample[m] = angle
         } else sample[m] = v
       }
+      // Every module's motor added up. Some motor controllers sign it by direction, so add how much each one draws.
+      const currents = names.map((m) => live.nt.get<number>(t[mode].statorCurrent(m))).filter((c) => typeof c === "number")
+      sample.current = currents.length ? currents.reduce((sum, c) => sum + Math.abs(c), 0) : null
       buffer.push(sample)
       while (buffer.length && buffer[0].t < now - WINDOW_SECONDS) buffer.shift()
       // Sample twenty times a second, redraw ten.
       if (++tick % 2 === 0) {
-        const shown = mode === "azimuth" ? nearestHalfTurn(buffer, names) : buffer
+        const shown = withCurrentBars(mode === "azimuth" ? nearestHalfTurn(buffer, names) : buffer)
         setData(shown.map((s) => ({ ...s, t: s.t - now })))
         setSettling({ current: tracker.current(), previous: tracker.previous() })
       }
@@ -390,6 +417,14 @@ function SetpointTrace({ mode }: { mode: TuneMode }) {
 
   const unit = mode === "azimuth" ? "°" : " m/s"
   const fmt = (v: unknown) => (typeof v === "number" ? `${v.toFixed(mode === "azimuth" ? 1 : 2)}${unit}` : "")
+  const amps = (v: unknown) => (typeof v === "number" ? `${v.toFixed(1)} A` : "")
+  const hasCurrent = data.some((s) => typeof s.current === "number")
+  // The scale goes up 20 A at a time, so an idle motor's noise doesn't fill the graph and it rarely changes.
+  const topCurrent = Math.max(20, Math.ceil(Math.max(0, ...data.map((s) => s.currentBar ?? 0)) / 20) * 20)
+  // Recharts sizes a bar for the gap between samples, far thinner than the time each one covers, so size them here: the
+  // space between the axes, split into bars with a gap between.
+  const chart = useRef<HTMLDivElement>(null)
+  const barWidth = Math.max(2, (((chart.current?.clientWidth ?? 0) - 100) / (WINDOW_SECONDS / CURRENT_BAR_SECONDS)) * 0.8)
   const touchTooltip = useTouchTooltip()
 
   return (
@@ -397,10 +432,11 @@ function SetpointTrace({ mode }: { mode: TuneMode }) {
       <figcaption className="text-xs font-medium text-foreground">
         {mode === "azimuth" ? "Module angle against the setpoint" : "Wheel speed against the setpoint"}, last{" "}
         {WINDOW_SECONDS} seconds
+        {hasCurrent && `. Bars: ${mode} stator current, all modules combined`}
       </figcaption>
-      <div className="h-56 w-full rounded-sm border border-border bg-background short:h-36" {...touchTooltip.handlers}>
+      <div ref={chart} className="h-56 w-full rounded-sm border border-border bg-background short:h-36" {...touchTooltip.handlers}>
         <ResponsiveContainer width="100%" height="100%">
-          <LineChart data={data} margin={{ top: 8, right: 12, bottom: 4, left: 0 }}>
+          <ComposedChart data={data} margin={{ top: 8, right: hasCurrent ? 0 : 12, bottom: 4, left: 0 }}>
             <CartesianGrid stroke="var(--border)" vertical={false} />
             <XAxis
               dataKey="t"
@@ -427,10 +463,40 @@ function SetpointTrace({ mode }: { mode: TuneMode }) {
             <Tooltip
               active={touchTooltip.active}
               isAnimationActive={false}
-              formatter={(v, name) => [fmt(v), name]}
+              formatter={(v, name) => [name === "stator current" ? amps(v) : fmt(v), name]}
               labelFormatter={(l) => (typeof l === "number" ? `${l.toFixed(1)} s` : "")}
               contentStyle={TOOLTIP_STYLE}
             />
+            {/* First, so the bars are behind the lines. */}
+            {hasCurrent && (
+              <YAxis
+                yAxisId="current"
+                orientation="right"
+                width={48}
+                tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
+                tickFormatter={(v) => `${v} A`}
+                stroke="var(--border)"
+                domain={[0, topCurrent]}
+                ticks={[0, 0.25, 0.5, 0.75, 1].map((part) => part * topCurrent)}
+              />
+            )}
+            {hasCurrent && (
+              <Bar
+                yAxisId="current"
+                dataKey="currentBar"
+                name="stator current"
+                fill="var(--muted-foreground)"
+                fillOpacity={0.35}
+                isAnimationActive={false}
+                shape={({ x, y, width, height, fill, fillOpacity }: { x?: number; y?: number; width?: number; height?: number; fill?: string; fillOpacity?: number }) =>
+                  height && height > 0 ? (
+                    <rect x={(x ?? 0) + (width ?? 0) / 2 - barWidth / 2} y={y} width={barWidth} height={height} fill={fill} fillOpacity={fillOpacity} />
+                  ) : (
+                    <g />
+                  )
+                }
+              />
+            )}
             {modules.map((m, i) => (
               <Line
                 key={m}
@@ -453,10 +519,10 @@ function SetpointTrace({ mode }: { mode: TuneMode }) {
               isAnimationActive={false}
               connectNulls
             />
-          </LineChart>
+          </ComposedChart>
         </ResponsiveContainer>
       </div>
-      <LatestReadings sample={data[data.length - 1]} modules={modules} format={fmt} />
+      <LatestReadings sample={data[data.length - 1]} modules={modules} format={fmt} current={amps(data[data.length - 1]?.current)} />
       <SettlingTime mode={mode} modules={modules} current={settling.current} previous={settling.previous} />
     </figure>
   )
@@ -691,10 +757,13 @@ function LatestReadings({
   sample,
   modules,
   format,
+  current,
 }: {
   sample: Sample | undefined
   modules: string[]
   format: (v: unknown) => string
+  /** The combined stator current, or empty without one. */
+  current?: string
 }) {
   if (!sample) return null
   return (
@@ -707,6 +776,13 @@ function LatestReadings({
           <dd className="font-mono tabular-nums text-foreground">{format(sample[name]) || "-"}</dd>
         </div>
       ))}
+      {current && (
+        <div className="flex items-center gap-1.5">
+          <span aria-hidden className="inline-block h-2.5 w-2 bg-muted-foreground/35" />
+          <dt className="text-muted-foreground">stator current</dt>
+          <dd className="font-mono tabular-nums text-foreground">{current}</dd>
+        </div>
+      )}
     </dl>
   )
 }

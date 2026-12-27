@@ -90,6 +90,9 @@ interface Running {
   /** Measured azimuth and drive speed, in the motor's own direction. */
   azimuthSpeed: number
   driveSpeed: number
+  /** Each motor's stator current, in amps. */
+  azimuthCurrent: number
+  driveCurrent: number
   /** The azimuth's error last loop, for the d gain. */
   lastError: number
 }
@@ -122,7 +125,7 @@ export class DemoNT extends LiveNT {
   private physical: Record<Corner, Physical> | null = null
   private deployed: ConfigData | null = null
   private running = Object.fromEntries(
-    MODULE_KEYS.map((name) => [name, { motorZero: 0, azimuthSpeed: 0, driveSpeed: 0, lastError: 0 }]),
+    MODULE_KEYS.map((name) => [name, { motorZero: 0, azimuthSpeed: 0, driveSpeed: 0, azimuthCurrent: 0, driveCurrent: 0, lastError: 0 }]),
   ) as Record<ModuleName, Running>
   private heading = 0
   private gyroReversed = false
@@ -530,6 +533,10 @@ export class DemoNT extends LiveNT {
       // A motor: 12 V turns the module 8 times a second (as the config's ratio works it out), reaching speed in about
       // 40 ms, plus a little friction.
       const targetSpeed = Math.abs(volts) < 0.25 ? 0 : (volts / 12) * 8
+      // The current follows the volts its speed doesn't cancel out: about 100 A stalled at 12 V, up to the config's limit.
+      const limit = this.deployed.physicalproperties.statorCurrentLimit
+      const current = (volts: number, speedVolts: number, limit: number) => (this.enabled ? Math.min(limit, (Math.abs(volts - speedVolts) * 100) / 12) : 0)
+      r.azimuthCurrent = current(volts, (r.azimuthSpeed / 8) * 12, limit?.angle ?? 20)
       r.azimuthSpeed += (targetSpeed - r.azimuthSpeed) * Math.min(1, LOOP_S / 0.04)
       if (this.enabled) {
         const p = this.find(name, "angle")
@@ -549,6 +556,7 @@ export class DemoNT extends LiveNT {
       }
       driveVolts = Math.max(-12, Math.min(12, driveVolts))
       // 12 V spins the wheel at 4.8 m/s (a feedforward v of 2.5), reaching speed in about 150 ms.
+      r.driveCurrent = current(driveVolts, (r.driveSpeed / 4.8) * 12, limit?.drive ?? 40)
       r.driveSpeed += ((driveVolts / 12) * 4.8 - r.driveSpeed) * Math.min(1, LOOP_S / 0.15)
       if (this.enabled) {
         const p = this.find(name, "drive")
@@ -577,10 +585,12 @@ export class DemoNT extends LiveNT {
       // YAGSL publishes this only after 2026.12.18. Without it, the checks fall back to the mechanism position.
       this.publish(`${base}/azimuth/rotor/position`, position * angleRatio(this.deployed!, name))
       this.publish(`${base}/azimuth/mechanism/velocity`, r.azimuthSpeed)
+      this.publish(`${base}/azimuth/current/stator`, r.azimuthCurrent)
       this.publish(`${base}/azimuth/closedloop/period`, 0.001)
       this.publish(`${base}/azimuth/closedloop/measurementDelay`, 0.001)
       this.publish(`${base}/drive/measurement/position`, this.driveDistance(name))
       this.publish(`${base}/drive/measurement/velocity`, r.driveSpeed)
+      this.publish(`${base}/drive/current/stator`, r.driveCurrent)
       this.publish(`${base}/drive/closedloop/period`, 0.001)
       this.publish(`${base}/drive/closedloop/measurementDelay`, 0.001)
       statesView.setFloat64(i * 16, r.driveSpeed, true)
