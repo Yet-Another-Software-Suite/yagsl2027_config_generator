@@ -258,8 +258,16 @@ function LineKey({ color, dashed }: { color: string; dashed: boolean }) {
 }
 
 /**
- * Each module's line shifted by half turns, so its latest point is nearest the setpoint. The robot publishes the
- * angle without wrapping it, and the closed loop takes a wheel to whichever way of pointing along the setpoint is
+ * An angle in degrees with whole turns added, so it's the nearest to the one before it. An absolute encoder on the angle
+ * motor controller reads within one turn, so a wheel moving from 0 to -1 degree reads 359.
+ */
+function followTurns(degrees: number, before: number | undefined): number {
+  return before === undefined ? degrees : degrees + 360 * Math.round((before - degrees) / 360)
+}
+
+/**
+ * Each module's line shifted by half turns, so its latest point is nearest the setpoint. The samples count whole turns
+ * rather than wrapping (followTurns), and the closed loop takes a wheel to whichever way of pointing along the setpoint is
  * closest, flipping it around and reversing the drive if that is nearer. The whole window is shifted together, so a
  * line never jumps, even while a wheel spins round and round.
  */
@@ -311,6 +319,7 @@ function SetpointTrace({ mode }: { mode: TuneMode }) {
     const t = swerveTopics(live.driveName)
     const names = moduleKey ? moduleKey.split("|") : []
     const buffer: Sample[] = []
+    const angles = new Map<string, number>()
     setData([])
     setSettling({ current: null, previous: null })
     const start = performance.now()
@@ -357,7 +366,12 @@ function SetpointTrace({ mode }: { mode: TuneMode }) {
       const sample: Sample = { t: now, setpoint: sp === undefined ? null : sp }
       for (const m of names) {
         const v = live.nt.get<number>(mode === "azimuth" ? t.azimuth.measured(m) : t.drive.measured(m))
-        sample[m] = v === undefined ? null : mode === "azimuth" ? v * 360 : v
+        if (v === undefined) sample[m] = null
+        else if (mode === "azimuth") {
+          const angle = followTurns(v * 360, angles.get(m))
+          angles.set(m, angle)
+          sample[m] = angle
+        } else sample[m] = v
       }
       buffer.push(sample)
       while (buffer.length && buffer[0].t < now - WINDOW_SECONDS) buffer.shift()
