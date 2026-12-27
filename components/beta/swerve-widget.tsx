@@ -3,12 +3,12 @@
 // A top-down view of the swerve drive for Guided Setup: each module at its location, its wheel turned to the angle the
 // robot reports, an arrow for the wheel's speed, and a color for how its check is going.
 
-import { createContext, useContext, useEffect, useMemo } from "react"
+import { createContext, useContext, useEffect, useMemo, useState } from "react"
 import { cn } from "@/lib/utils"
 import type { ConfigData } from "@/lib/types"
 import { MODULE_KEYS, type ModuleName } from "@/lib/config-state"
 import { decodeModuleStates, decodeRotation2d, type ModuleState } from "@/lib/beta-telemetry"
-import { useLive, useNtValue } from "@/components/live/live-context"
+import { swerveTopics, useLive, useNtValue } from "@/components/live/live-context"
 
 export type ModuleStatus = "idle" | "active" | "pass" | "skip" | "fail"
 
@@ -21,6 +21,53 @@ const STATUS_CLASS: Record<ModuleStatus, string> = {
 }
 
 const SHORT_NAMES: Record<ModuleName, string> = { frontleft: "FL", frontright: "FR", backleft: "BL", backright: "BR" }
+
+/** Each module's stator currents, in amps. */
+export type ModuleCurrents = Partial<Record<ModuleName, { drive: number; azimuth: number }>>
+
+const CURRENT_KINDS = [
+  { kind: "drive", label: "D" },
+  { kind: "azimuth", label: "A" },
+] as const
+
+/** Whether a module's current stands out from the others': well away from the middle of them, in amps and in proportion. */
+function standsOut(amps: number, all: number[]): boolean {
+  if (all.length < 3) return false
+  const sorted = [...all].sort((a, b) => a - b)
+  const middle = (sorted[Math.floor((sorted.length - 1) / 2)] + sorted[Math.ceil((sorted.length - 1) / 2)]) / 2
+  return Math.abs(amps - middle) > Math.max(4, middle * 0.6)
+}
+
+/** A module's drive and azimuth stator currents as two small bars, each on the same scale as the other modules'. */
+function CurrentBars({ name, currents, x, y }: { name: ModuleName; currents: ModuleCurrents; x: number; y: number }) {
+  const own = currents[name]
+  if (!own) return null
+  const height = 26
+  return (
+    <g transform={`translate(${x} ${y})`} role="img" aria-label={`${SHORT_NAMES[name]} stator current: drive ${own.drive.toFixed(0)} A, azimuth ${own.azimuth.toFixed(0)} A`}>
+      {CURRENT_KINDS.map(({ kind, label }, i) => {
+        const all = Object.values(currents).map((c) => c[kind])
+        const top = Math.max(10, ...all)
+        const amps = own[kind]
+        const odd = standsOut(amps, all)
+        const filled = (amps / top) * height
+        const at = i === 0 ? -7 : 7
+        return (
+          <g key={kind} transform={`translate(${at} 0)`} data-current={`${name}-${kind}`} data-odd={odd || undefined}>
+            <rect x={-4} y={-height / 2} width={8} height={height} rx={1} className="fill-muted-foreground/15" />
+            <rect x={-4} y={height / 2 - filled} width={8} height={filled} rx={1} className={odd ? "fill-amber-500" : "fill-muted-foreground"} />
+            <text y={-height / 2 - 3} textAnchor="middle" fontSize={6} className={cn("font-mono", odd ? "fill-amber-600 font-bold dark:fill-amber-400" : "fill-foreground")}>
+              {amps.toFixed(0)}
+            </text>
+            <text y={height / 2 + 8} textAnchor="middle" fontSize={6} className="fill-muted-foreground font-mono">
+              {label}
+            </text>
+          </g>
+        )
+      })}
+    </g>
+  )
+}
 
 /** The modules in the order the robot publishes their states: the order swervedrive.json lists them. */
 export function moduleOrder(config: ConfigData): ModuleName[] {
@@ -36,12 +83,15 @@ export function SwerveWidget({
   current,
   desired,
   status = {},
+  currents,
   robotAngle = 0,
   className,
   onSelect,
   selected,
 }: {
   config: ConfigData
+  /** Draws each module's stator currents beside it. */
+  currents?: ModuleCurrents
   current?: ModuleState[] | null
   desired?: ModuleState[] | null
   status?: Partial<Record<ModuleName, ModuleStatus>>
@@ -172,9 +222,48 @@ export function SwerveWidget({
             </g>
           )
         })}
+        {/* Outside the frame, beside each module, clear of its wheel and arrow. */}
+        {currents &&
+          order.map((name) => {
+            const { front, left } = locationOf(name)
+            return <CurrentBars key={name} name={name} currents={currents} x={left >= 0 ? -frame - 17 : frame + 17} y={-front * scale} />
+          })}
       </g>
     </svg>
   )
+}
+
+/** How quickly the current bars follow the motors: about a second, so a flicker doesn't look like a difference. */
+const CURRENT_SMOOTHING = 0.1
+
+/** Every module's drive and azimuth stator current, smoothed, or undefined while off or not published. */
+function useModuleCurrents(on: boolean): ModuleCurrents | undefined {
+  const { nt, driveName } = useLive()
+  const [currents, setCurrents] = useState<ModuleCurrents | undefined>(undefined)
+  useEffect(() => {
+    if (!on) return
+    const t = swerveTopics(driveName)
+    let smooth: ModuleCurrents = {}
+    const id = setInterval(() => {
+      const next: ModuleCurrents = {}
+      for (const m of MODULE_KEYS) {
+        const drive = nt.get<number>(t.drive.statorCurrent(m))
+        const azimuth = nt.get<number>(t.azimuth.statorCurrent(m))
+        if (typeof drive !== "number" || typeof azimuth !== "number") continue
+        const before = smooth[m]
+        // Some motor controllers sign the current by direction.
+        const follow = (amps: number, last: number | undefined) => (last === undefined ? Math.abs(amps) : last + (Math.abs(amps) - last) * CURRENT_SMOOTHING)
+        next[m] = { drive: follow(drive, before?.drive), azimuth: follow(azimuth, before?.azimuth) }
+      }
+      smooth = next
+      setCurrents(Object.keys(next).length ? next : undefined)
+    }, 100)
+    return () => {
+      clearInterval(id)
+      setCurrents(undefined)
+    }
+  }, [on, nt, driveName])
+  return currents
 }
 
 /** The widget, fed with what the robot is publishing right now. */
@@ -182,6 +271,7 @@ export function LiveSwerveWidget({
   config,
   status,
   showDesired = false,
+  showCurrents = false,
   turnWithGyro = false,
   gyroZero = 0,
   className,
@@ -191,6 +281,8 @@ export function LiveSwerveWidget({
   config: ConfigData
   status?: Partial<Record<ModuleName, ModuleStatus>>
   showDesired?: boolean
+  /** Draw each module's drive and azimuth stator currents beside it. */
+  showCurrents?: boolean
   /** Turn the drawing with the gyro, from `gyroZero` (radians). */
   turnWithGyro?: boolean
   gyroZero?: number
@@ -206,11 +298,13 @@ export function LiveSwerveWidget({
   const current = useMemo(() => decodeModuleStates(currentRaw), [currentRaw])
   const desired = useMemo(() => (showDesired ? decodeModuleStates(desiredRaw) : null), [desiredRaw, showDesired])
   const gyro = decodeRotation2d(gyroRaw)
+  const currents = useModuleCurrents(showCurrents)
   return (
     <SwerveWidget
       config={config}
       current={current}
       desired={desired}
+      currents={currents}
       status={status}
       robotAngle={turnWithGyro && gyro !== null ? gyro - gyroZero : 0}
       className={className}
@@ -224,6 +318,7 @@ export function LiveSwerveWidget({
 export interface WidgetView {
   status?: Partial<Record<ModuleName, ModuleStatus>>
   showDesired?: boolean
+  showCurrents?: boolean
   turnWithGyro?: boolean
   gyroZero?: number
 }

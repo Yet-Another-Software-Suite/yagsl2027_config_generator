@@ -81,7 +81,7 @@ import { BetaDisclaimer, DISCLAIMER_VERSION } from "@/components/beta/beta-discl
 import { Reconnect } from "@/components/beta/reconnect"
 import { ReapplyTuned } from "@/components/live/live-reapply"
 import { decodeModuleStates, wrapDegrees } from "@/lib/beta-telemetry"
-import { AlignCheck, type CheckResult, GyroCheck, OffsetsCheck, RotateCheck, WheelCheck } from "@/components/beta/beta-checks"
+import { AlignCheck, type CheckResult, GyroCheck, OffsetsCheck, RotateCheck, SkipCheck, WheelCheck } from "@/components/beta/beta-checks"
 
 // ---- Stages ----
 
@@ -138,6 +138,8 @@ interface Progress {
   azimuthTuned: boolean
   driveTuned: boolean
   spinMatches: boolean
+  /** Skipped, with the risk acknowledged. */
+  spinSkipped?: boolean
   /** The final config was deployed: the robot came back with the recorded offsets. */
   finalDeployed?: boolean
 }
@@ -479,13 +481,17 @@ function SpinStage({
   demo,
   deployed,
   answered,
+  skipped,
   onAnswer,
+  onSkip,
   onWrong,
 }: {
   demo: DemoNT | null
   deployed: ConfigData
   answered: boolean
+  skipped: boolean
   onAnswer: (matches: boolean) => void
+  onSkip: () => void
   /** The robot's own readings don't match what it asked for, whatever was answered. */
   onWrong: () => void
 }) {
@@ -517,10 +523,12 @@ function SpinStage({
   const short = checking ? readings.filter((r) => r.off > 15 && r.off <= 90).map((r) => r.name) : []
   const reversed = checking ? readings.filter((r) => r.off <= 15 && r.reversed).map((r) => r.name) : []
   const wrong = away.length + short.length + reversed.length > 0
+  // Every module is set up alike, so when only a few are wrong, it's likely those modules themselves.
+  const few = wrong && (away.length + short.length + reversed.length) * 2 < readings.length
   useEffect(() => {
     if (wrong && answered) onWrong()
   }, [wrong, answered]) // eslint-disable-line react-hooks/exhaustive-deps
-  useWidgetView({ showDesired: true, status: Object.fromEntries(MODULE_KEYS.map((m) => [m, spinning ? "active" : "idle"])) })
+  useWidgetView({ showDesired: true, showCurrents: true, status: Object.fromEntries(MODULE_KEYS.map((m) => [m, spinning ? "active" : "idle"])) })
 
   const spin = () => {
     live.nt.set(t.command, true)
@@ -557,7 +565,25 @@ function SpinStage({
             <CircleCheck className="h-4 w-4" /> Matches
           </span>
         )}
+        {!answered && !skipped && (
+          <SkipCheck
+            title="Skip the spin test?"
+            risk="Nothing will have checked that the modules work together. If one points or drives the wrong way, the robot can lurch, fight itself or drive somewhere you don't expect the first time it's on the ground. You can come back and run it any time."
+            onSkip={onSkip}
+          />
+        )}
       </div>
+      {skipped && <p className="text-sm text-amber-700 dark:text-amber-400">Skipped. You can still run it.</p>}
+      <p className="text-sm text-muted-foreground">
+        If one module doesn&apos;t do what the others do, it&apos;s probably something physical: a loose wire or connector, a slipped
+        encoder magnet, a loose gear or belt, or a module put together differently. If most of them are wrong, it&apos;s probably the
+        config.
+      </p>
+      <p className="text-sm text-muted-foreground">
+        The bars beside each module are its stator current in amps: <span className="font-mono">D</span> for the drive motor and{" "}
+        <span className="font-mono">A</span> for the azimuth. They should all look alike. One that turns amber stands out from the
+        others.
+      </p>
       {wrong && (
         <div role="alert" className="space-y-2 rounded-md border border-destructive/50 bg-destructive/5 p-3">
           <p className="flex items-center gap-2 text-sm font-medium text-destructive">
@@ -566,7 +592,7 @@ function SpinStage({
           {away.length > 0 && (
             <p className="text-sm">
               {away.join(", ")}: pointing away from the target. The azimuth motor turns the wrong way for its encoder and pushes the
-              wheel to the opposite angle. Flip its azimuth motor inversion.
+              wheel to the opposite angle. {few ? "Compare its azimuth motor inversion with the others'." : "Flip its azimuth motor inversion."}
             </p>
           )}
           {short.length > 0 && (
@@ -574,7 +600,12 @@ function SpinStage({
               {short.join(", ")}: not reaching the target angle. {away.length > 0 ? "Likely the same cause." : "Check the azimuth gains, and that the module turns freely."}
             </p>
           )}
-          {reversed.length > 0 && <p className="text-sm">{reversed.join(", ")}: driving backwards. Flip its drive motor inversion.</p>}
+          {reversed.length > 0 && <p className="text-sm">{reversed.join(", ")}: driving backwards. {few ? "Compare its drive motor inversion with the others'." : "Flip its drive motor inversion."}</p>}
+          {few && (
+            <p className="text-sm font-medium">
+              The other modules are fine, so first look for something physical on this one, or a setting that isn&apos;t the same as theirs.
+            </p>
+          )}
           <Button size="sm" variant="outline" className="bg-transparent" onClick={() => onAnswer(false)}>
             Check the modules
           </Button>
@@ -1262,7 +1293,7 @@ function Wizard({
     offsets: p.offsetsSkipped === true || offsetsDone,
     "tune-azimuth": p.azimuthTuned,
     "tune-drive": p.driveTuned,
-    spin: p.spinMatches,
+    spin: p.spinMatches || p.spinSkipped === true,
     finish: p.finalDeployed === true,
   }
 
@@ -1612,10 +1643,15 @@ function Wizard({
             demo={demo}
             deployed={deployed}
             answered={p.spinMatches}
+            skipped={p.spinSkipped === true}
+            onSkip={() => {
+              live.stopAll()
+              progress((pr) => ({ ...pr, spinSkipped: true }))
+            }}
             onWrong={() => progress((pr) => ({ ...pr, spinMatches: false }))}
             onAnswer={(matches) => {
               live.stopAll()
-              if (matches) return progress((pr) => ({ ...pr, spinMatches: true }))
+              if (matches) return progress((pr) => ({ ...pr, spinMatches: true, spinSkipped: false }))
               // A module that doesn't match goes back to the checks, where clicking it opens its fields.
               goTo("rotate")
               toast({

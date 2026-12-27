@@ -229,7 +229,7 @@ function Actions({ demoLabel, onDemo, onReset, children }: { demoLabel?: string;
 }
 
 /** Skips a check, once `risk`, what goes unchecked and what that can do, is acknowledged. */
-function SkipCheck({ title, risk, onSkip }: { title: string; risk: string; onSkip: () => void }) {
+export function SkipCheck({ title, risk, onSkip }: { title: string; risk: string; onSkip: () => void }) {
   return (
     <AlertDialog>
       <AlertDialogTrigger asChild>
