@@ -137,17 +137,11 @@ export function SwerveWidget({
                 />
               )}
               {want && (
-                <rect
-                  x={-8}
-                  y={-17}
-                  width={16}
-                  height={34}
-                  rx={4}
-                  transform={`rotate(${(-want.angle * 180) / Math.PI})`}
-                  className="fill-none stroke-foreground/50"
-                  strokeDasharray="3 3"
-                  strokeWidth={1.5}
-                />
+                <g transform={`rotate(${(-want.angle * 180) / Math.PI})`} className="fill-none stroke-foreground/50" strokeWidth={1.5}>
+                  <rect x={-8} y={-17} width={16} height={34} rx={4} strokeDasharray="3 3" />
+                  {/* Which way the wheel's forward should point: half a turn off looks the same without it. */}
+                  <path d="M -5 -20 L 0 -25 L 5 -20" strokeLinecap="round" strokeLinejoin="round" />
+                </g>
               )}
               <g transform={`rotate(${degrees})`}>
                 <rect x={-7} y={-16} width={14} height={32} rx={3} fill="currentColor" fillOpacity={0.25} stroke="currentColor" strokeWidth={2} />

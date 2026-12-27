@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
+import { decodeModuleStates, wrapDegrees } from "@/lib/beta-telemetry"
 import { cn } from "@/lib/utils"
 import { GAIN_KEYS, swerveTopics, useLive, useModuleNames, useNtValue, type GainKey } from "@/components/live/live-context"
 import { LiveAutoGains } from "@/components/live/live-auto"
@@ -213,6 +214,8 @@ const WINDOW_SECONDS = 10
 /** The robot loop the SysId graph groups each wheel's samples into. */
 const LOOP_SECONDS = 0.02
 const SAMPLE_MS = 50
+/** How long a module points away from the setpoint before it's a problem, rather than still turning. */
+const BACKWARDS_AFTER_SECONDS = 1.5
 /** Each stator current bar is the average over this long, so there are few enough to tell apart. */
 const CURRENT_BAR_SECONDS = 0.25
 
@@ -268,18 +271,19 @@ function followTurns(degrees: number, before: number | undefined): number {
 }
 
 /**
- * Each module's line shifted by half turns, so its latest point is nearest the setpoint. The samples count whole turns
- * rather than wrapping (followTurns), and the closed loop takes a wheel to whichever way of pointing along the setpoint is
- * closest, flipping it around and reversing the drive if that is nearer. The whole window is shifted together, so a
- * line never jumps, even while a wheel spins round and round.
+ * Each module's line shifted by whole turns, so its latest point is nearest the setpoint. `flips` is 180 for a module the
+ * robot itself sent to the opposite angle, reversing its drive, as YAMS before 2026.12.18 did when that was nearer. A
+ * module that's half a turn off for any other reason shows it. The whole window is shifted together, so a line never jumps,
+ * even while a wheel spins round and round.
  */
-function nearestHalfTurn(buffer: Sample[], modules: string[]): Sample[] {
+function nearestTurn(buffer: Sample[], modules: string[], flips: Map<string, number>): Sample[] {
   const latest = buffer[buffer.length - 1]
   const setpoint = latest?.setpoint ?? 0
   const shift: Record<string, number> = {}
   for (const m of modules) {
     const v = latest?.[m]
-    shift[m] = typeof v === "number" ? 180 * Math.round((v - setpoint) / 180) : 0
+    const flip = flips.get(m) ?? 0
+    shift[m] = typeof v === "number" ? flip + 360 * Math.round((v - flip - setpoint) / 360) : 0
   }
   return buffer.map((s) => {
     const shifted: Sample = { ...s }
@@ -334,6 +338,8 @@ function SetpointTrace({ mode }: { mode: TuneMode }) {
   const modules = useModuleNames()
   const moduleKey = modules.join("|")
   const [data, setData] = useState<Sample[]>([])
+  /** The modules held pointing away from the setpoint. */
+  const [backwards, setBackwards] = useState("")
   const [settling, setSettling] = useState<{ current: SettlingResult | null; previous: SettlingResult | null }>({
     current: null,
     previous: null,
@@ -344,6 +350,18 @@ function SetpointTrace({ mode }: { mode: TuneMode }) {
     const names = moduleKey ? moduleKey.split("|") : []
     const buffer: Sample[] = []
     const angles = new Map<string, number>()
+    /** 180 for each module the robot sent to the opposite of the setpoint. */
+    const flips = new Map<string, number>()
+    const readFlips = () => {
+      if (mode !== "azimuth") return
+      const typed = live.nt.get<number>(setpointTopic)
+      const sent = decodeModuleStates(live.nt.get(`/Mechanisms/${live.driveName}/states/desired`))
+      names.forEach((m, i) => {
+        const opposite = typeof typed === "number" && sent?.length === names.length && Math.abs(wrapDegrees((sent[i].angle * 180) / Math.PI - typed)) > 90
+        flips.set(m, opposite ? 180 : 0)
+      })
+    }
+    let backwardsSince: Record<string, number> = {}
     setData([])
     setSettling({ current: null, previous: null })
     const start = performance.now()
@@ -353,7 +371,7 @@ function SetpointTrace({ mode }: { mode: TuneMode }) {
     // change by when the page sent it. Not by when values reach the browser, which is later.
     const tracker = new SettlingTracker(
       names,
-      mode === "azimuth" ? (measured, setpoint) => halfTurnError(measured - setpoint) : (measured, setpoint) => measured - setpoint,
+      mode === "azimuth" ? (measured, setpoint) => wrapDegrees(measured - setpoint) : (measured, setpoint) => measured - setpoint,
       mode === "azimuth" ? MINIMUM_BAND.azimuth : MINIMUM_BAND.drive,
     )
     const measuredTopics = new Map(
@@ -372,18 +390,19 @@ function SetpointTrace({ mode }: { mode: TuneMode }) {
       if (!module || typeof value !== "number") return
       const now = serverSeconds()
       if (now !== null) readSetpoint(now)
-      tracker.measurementAt(module, mode === "azimuth" ? value * 360 : value, timestampUs / 1e6)
+      tracker.measurementAt(module, mode === "azimuth" ? value * 360 - (flips.get(module) ?? 0) : value, timestampUs / 1e6)
     })
     const id = setInterval(() => {
       const now = (performance.now() - start) / 1000
       const at = serverSeconds()
+      readFlips()
       if (at !== null) {
         readSetpoint(at)
         // NetworkTables only sends a value when it changes, so a module holding perfectly still sends nothing. Check
         // each module's latest value now too, so holding still counts as staying settled.
         for (const [topic, module] of measuredTopics) {
           const v = live.nt.get<number>(topic)
-          if (typeof v === "number") tracker.measurementAt(module, mode === "azimuth" ? v * 360 : v, at)
+          if (typeof v === "number") tracker.measurementAt(module, mode === "azimuth" ? v * 360 - (flips.get(module) ?? 0) : v, at)
         }
       }
       const sp = live.nt.get<number>(setpointTopic)
@@ -401,12 +420,21 @@ function SetpointTrace({ mode }: { mode: TuneMode }) {
       const currents = names.map((m) => live.nt.get<number>(t[mode].statorCurrent(m))).filter((c) => typeof c === "number")
       sample.current = currents.length ? currents.reduce((sum, c) => sum + Math.abs(c), 0) : null
       buffer.push(sample)
+      // Pointing away from the setpoint and staying there: the motor pushes it to the opposite angle.
+      const holding = mode === "azimuth" && live.nt.get<boolean>(t.azimuth.enabled) === true && typeof sp === "number"
+      const since: Record<string, number> = {}
+      for (const m of names) {
+        const v = sample[m]
+        if (holding && typeof v === "number" && Math.abs(wrapDegrees(v - (flips.get(m) ?? 0) - sp)) > 90) since[m] = backwardsSince[m] ?? now
+      }
+      backwardsSince = since
       while (buffer.length && buffer[0].t < now - WINDOW_SECONDS) buffer.shift()
       // Sample twenty times a second, redraw ten.
       if (++tick % 2 === 0) {
-        const shown = withCurrentBars(mode === "azimuth" ? nearestHalfTurn(buffer, names) : buffer)
+        const shown = withCurrentBars(mode === "azimuth" ? nearestTurn(buffer, names, flips) : buffer)
         setData(shown.map((s) => ({ ...s, t: s.t - now })))
         setSettling({ current: tracker.current(), previous: tracker.previous() })
+        setBackwards(names.filter((m) => backwardsSince[m] !== undefined && now - backwardsSince[m] > BACKWARDS_AFTER_SECONDS).join(", "))
       }
     }, SAMPLE_MS)
     return () => {
@@ -522,6 +550,12 @@ function SetpointTrace({ mode }: { mode: TuneMode }) {
           </ComposedChart>
         </ResponsiveContainer>
       </div>
+      {backwards && (
+        <p role="alert" className="text-sm text-destructive">
+          {backwards}: pointing away from the setpoint. Turn tuning off. The azimuth motor turns the wrong way for its encoder,
+          so it pushes the wheel to the opposite angle. Flip that module&apos;s azimuth motor inversion and deploy.
+        </p>
+      )}
       <LatestReadings sample={data[data.length - 1]} modules={modules} format={fmt} current={amps(data[data.length - 1]?.current)} />
       <SettlingTime mode={mode} modules={modules} current={settling.current} previous={settling.previous} />
     </figure>
@@ -530,11 +564,6 @@ function SetpointTrace({ mode }: { mode: TuneMode }) {
 
 /** The smallest settling band, so a small step isn't held to a band tighter than the sensor's noise. */
 const MINIMUM_BAND = { azimuth: 0.5, drive: 0.02 }
-
-/** How far a module angle is from the setpoint, in degrees, to the nearest way of pointing along it. */
-function halfTurnError(degrees: number) {
-  return ((((degrees % 180) + 270) % 180) + 180) % 180 - 90
-}
 
 /** How long the modules took to settle after the last setpoint change. */
 function SettlingTime({

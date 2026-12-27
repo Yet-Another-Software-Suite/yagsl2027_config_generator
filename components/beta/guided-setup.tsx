@@ -75,10 +75,11 @@ import { GAIN_KEYS, LiveProvider, swerveTopics, useLive, useNtHas, useNtValue, u
 import { LiveConnectionCard, RobotStatus, useConnected } from "@/components/live/live-connection"
 import { ON_BLOCKS_CHECKLIST, SafetyDialog } from "@/components/live/live-safety"
 import { LiveTunerControls, type TuneMode } from "@/components/live/live-tuner"
-import { LiveSwerveWidget, SwerveWidget, WidgetViewContext, useWidgetView, type WidgetSelection, type WidgetView } from "@/components/beta/swerve-widget"
+import { LiveSwerveWidget, moduleOrder, SwerveWidget, WidgetViewContext, useWidgetView, type WidgetSelection, type WidgetView } from "@/components/beta/swerve-widget"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { BetaDisclaimer, DISCLAIMER_VERSION } from "@/components/beta/beta-disclaimer"
 import { Reconnect } from "@/components/beta/reconnect"
+import { decodeModuleStates, wrapDegrees } from "@/lib/beta-telemetry"
 import { AlignCheck, type CheckResult, GyroCheck, OffsetsCheck, RotateCheck, WheelCheck } from "@/components/beta/beta-checks"
 
 // ---- Stages ----
@@ -473,7 +474,20 @@ function TuneStage({
  * Its own step after drive tuning: every module spins the robot in place on the blocks, and the real modules are
  * compared with the widget. A module that doesn't match sends the user back to the checks.
  */
-function SpinStage({ demo, answered, onAnswer }: { demo: DemoNT | null; answered: boolean; onAnswer: (matches: boolean) => void }) {
+function SpinStage({
+  demo,
+  deployed,
+  answered,
+  onAnswer,
+  onWrong,
+}: {
+  demo: DemoNT | null
+  deployed: ConfigData
+  answered: boolean
+  onAnswer: (matches: boolean) => void
+  /** The robot's own readings don't match what it asked for, whatever was answered. */
+  onWrong: () => void
+}) {
   const live = useLive()
   const t = swerveTopics(live.driveName)
   const driveOn = useNtValue<boolean>(t.drive.enabled)
@@ -482,6 +496,29 @@ function SpinStage({ demo, answered, onAnswer }: { demo: DemoNT | null; answered
   const ready = state !== null && state.enabled && state.mode === "utility" && !state.eStop
   const [safety, setSafety] = useState(false)
   const spinning = driveOn && inPlace
+  // The robot's own check, before asking: every module at the angle it was sent to, driving the way it was told.
+  const current = decodeModuleStates(useNtValue<Uint8Array>(`/Mechanisms/${live.driveName}/states/current`))
+  const desired = decodeModuleStates(useNtValue<Uint8Array>(`/Mechanisms/${live.driveName}/states/desired`))
+  const [settled, setSettled] = useState(false)
+  useEffect(() => {
+    setSettled(false)
+    if (!spinning) return
+    const id = setTimeout(() => setSettled(true), 3000)
+    return () => clearTimeout(id)
+  }, [spinning])
+  const readings = moduleOrder(deployed).flatMap((m, i) =>
+    current?.[i] && desired?.[i]
+      ? [{ name: MODULE_NAMES[m], off: Math.abs(wrapDegrees(((current[i].angle - desired[i].angle) * 180) / Math.PI)), reversed: current[i].velocity * desired[i].velocity < -0.01 }]
+      : [],
+  )
+  const checking = spinning && settled
+  const away = checking ? readings.filter((r) => r.off > 90).map((r) => r.name) : []
+  const short = checking ? readings.filter((r) => r.off > 15 && r.off <= 90).map((r) => r.name) : []
+  const reversed = checking ? readings.filter((r) => r.off <= 15 && r.reversed).map((r) => r.name) : []
+  const wrong = away.length + short.length + reversed.length > 0
+  useEffect(() => {
+    if (wrong && answered) onWrong()
+  }, [wrong, answered]) // eslint-disable-line react-hooks/exhaustive-deps
   useWidgetView({ showDesired: true, status: Object.fromEntries(MODULE_KEYS.map((m) => [m, spinning ? "active" : "idle"])) })
 
   const spin = () => {
@@ -514,13 +551,35 @@ function SpinStage({ demo, answered, onAnswer }: { demo: DemoNT | null; answered
             Spin in a circle
           </Button>
         )}
-        {answered && (
+        {answered && !wrong && (
           <span className="flex items-center gap-1.5 text-sm text-green-700 dark:text-green-400">
             <CircleCheck className="h-4 w-4" /> Matches
           </span>
         )}
       </div>
-      {spinning && !answered && (
+      {wrong && (
+        <div role="alert" className="space-y-2 rounded-md border border-destructive/50 bg-destructive/5 p-3">
+          <p className="flex items-center gap-2 text-sm font-medium text-destructive">
+            <CircleAlert className="h-4 w-4 shrink-0" /> The robot isn&apos;t spinning in place. Stop it.
+          </p>
+          {away.length > 0 && (
+            <p className="text-sm">
+              {away.join(", ")}: pointing away from the target. The azimuth motor turns the wrong way for its encoder and pushes the
+              wheel to the opposite angle. Flip its azimuth motor inversion.
+            </p>
+          )}
+          {short.length > 0 && (
+            <p className="text-sm">
+              {short.join(", ")}: not reaching the target angle. {away.length > 0 ? "Likely the same cause." : "Check the azimuth gains, and that the module turns freely."}
+            </p>
+          )}
+          {reversed.length > 0 && <p className="text-sm">{reversed.join(", ")}: driving backwards. Flip its drive motor inversion.</p>}
+          <Button size="sm" variant="outline" className="bg-transparent" onClick={() => onAnswer(false)}>
+            Check the modules
+          </Button>
+        </div>
+      )}
+      {spinning && settled && !wrong && !answered && (
         <div className="space-y-2 rounded-md border border-border p-3">
           <p className="text-sm font-medium">Does every real module turn and drive like the widget?</p>
           <div className="flex gap-2">
@@ -1550,7 +1609,9 @@ function Wizard({
           <StageHeading title="Spin test">Spin the robot in place on the blocks and compare every module with the widget.</StageHeading>
           <SpinStage
             demo={demo}
+            deployed={deployed}
             answered={p.spinMatches}
+            onWrong={() => progress((pr) => ({ ...pr, spinMatches: false }))}
             onAnswer={(matches) => {
               live.stopAll()
               if (matches) return progress((pr) => ({ ...pr, spinMatches: true }))
