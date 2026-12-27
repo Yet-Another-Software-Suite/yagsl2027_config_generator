@@ -115,7 +115,8 @@ export function SwerveWidget({
   const reach = Math.max(1, ...order.map((name) => Math.max(Math.abs(locationOf(name).front), Math.abs(locationOf(name).left))))
   const scale = 62 / reach
   const speeds = [...(current ?? []), ...(desired ?? [])].map((s) => Math.abs(s.velocity))
-  const maxSpeed = Math.max(0.5, ...speeds)
+  // The spin test's 0.1 m/s draws a full arrow, and a still wheel's noise next to nothing.
+  const maxSpeed = Math.max(0.1, ...speeds)
   const frame = 62 + 24
 
   return (

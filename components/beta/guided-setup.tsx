@@ -474,7 +474,7 @@ function TuneStage({
 }
 
 /** How fast each wheel drives in the spin test, in meters per second. */
-const SPIN_SPEED = 0.5
+const SPIN_SPEED = 0.1
 
 /**
  * Its own step after drive tuning: every module spins the robot in place on the blocks, and the real modules are
@@ -518,7 +518,7 @@ function SpinStage({
   }, [spinning])
   const readings = moduleOrder(deployed).flatMap((m, i) =>
     current?.[i] && desired?.[i]
-      ? [{ name: MODULE_NAMES[m], off: Math.abs(wrapDegrees(((current[i].angle - desired[i].angle) * 180) / Math.PI)), reversed: current[i].velocity * desired[i].velocity < -0.01 }]
+      ? [{ name: MODULE_NAMES[m], off: Math.abs(wrapDegrees(((current[i].angle - desired[i].angle) * 180) / Math.PI)), reversed: Math.abs(desired[i].velocity) > 0.01 && current[i].velocity / desired[i].velocity < -0.25 }]
       : [],
   )
   const checking = spinning && settled
