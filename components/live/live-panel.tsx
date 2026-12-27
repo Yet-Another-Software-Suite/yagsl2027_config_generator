@@ -8,6 +8,7 @@ import { targetHost } from "@/lib/live-nt"
 import { swerveTopics, useLive, useNtValue, useRobotState } from "@/components/live/live-context"
 import { LiveBox, NotConnected, RobotStatus, useConnected } from "@/components/live/live-connection"
 import { ON_BLOCKS_CHECKLIST, SafetyDialog } from "@/components/live/live-safety"
+import { ReapplyTuned } from "@/components/live/live-reapply"
 import { LiveTunerControls, type TuneMode } from "@/components/live/live-tuner"
 import { LiveInPlace } from "@/components/live/live-steps"
 
@@ -59,7 +60,19 @@ export function LiveTuningInvite({ real }: { real: boolean }) {
  * The live tuning in one place: start the tuning command and a mode, move the setpoint, watch the graph and type
  * the gains, switching between azimuth and drive without leaving it.
  */
-export function LiveTuningPanel({
+export function LiveTuningPanel(props: Parameters<typeof TuningPanel>[0]) {
+  const { enabled } = useLive()
+  if (!enabled) return null
+  return (
+    <>
+      {/* Beside the panel, which goes away while disconnected, so it remembers the values through a restart. */}
+      <ReapplyTuned />
+      <TuningPanel {...props} />
+    </>
+  )
+}
+
+function TuningPanel({
   real,
   notReadyHelp,
   onDone,

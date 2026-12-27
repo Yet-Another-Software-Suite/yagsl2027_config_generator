@@ -79,6 +79,7 @@ import { LiveSwerveWidget, moduleOrder, SwerveWidget, WidgetViewContext, useWidg
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { BetaDisclaimer, DISCLAIMER_VERSION } from "@/components/beta/beta-disclaimer"
 import { Reconnect } from "@/components/beta/reconnect"
+import { ReapplyTuned } from "@/components/live/live-reapply"
 import { decodeModuleStates, wrapDegrees } from "@/lib/beta-telemetry"
 import { AlignCheck, type CheckResult, GyroCheck, OffsetsCheck, RotateCheck, WheelCheck } from "@/components/beta/beta-checks"
 
@@ -1847,6 +1848,8 @@ function Wizard({
       </nav>
 
       {!demo && index > stageIndex("connect") && <Reconnect team={state.team} onSettings={() => goTo("connect")} />}
+      {/* On every step, so it keeps remembering while a fix is made in the earlier ones. */}
+      <ReapplyTuned />
 
       <Card className="overflow-hidden p-0">
         <WidgetViewContext.Provider value={setView}>

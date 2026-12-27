@@ -239,6 +239,8 @@ export class LiveNT {
         this.types.clear()
         this.announced.clear()
         this.connectedAt = null
+        // The robot's clock starts over with its code: a write stamped by the old one would outrank everything it sends.
+        this.newestServerTimeUs = 0
         this.attemptStartedAt = this.attemptStartedAt ?? Date.now()
         this.setStatus("connecting")
       },
