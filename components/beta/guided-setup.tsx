@@ -473,6 +473,9 @@ function TuneStage({
   )
 }
 
+/** How fast each wheel drives in the spin test, in meters per second. */
+const SPIN_SPEED = 0.5
+
 /**
  * Its own step after drive tuning: every module spins the robot in place on the blocks, and the real modules are
  * compared with the widget. A module that doesn't match sends the user back to the checks.
@@ -538,7 +541,7 @@ function SpinStage({
     live.nt.set(t.azimuth.enabled, false)
     live.nt.set(t.drive.enabled, true)
     live.nt.set(t.drive.inplace, true)
-    live.nt.set(t.drive.velocity, 0.5)
+    live.nt.set(t.drive.velocity, SPIN_SPEED)
   }
   const trySpin = () => (live.safetyConfirmed || demo ? spin() : setSafety(true))
 
@@ -557,7 +560,7 @@ function SpinStage({
         ) : (
           <Button size="sm" disabled={!ready} onClick={trySpin}>
             <RotateCcw className="h-4 w-4" />
-            Spin in a circle
+            Spin at {SPIN_SPEED}m/s
           </Button>
         )}
         {answered && !wrong && (
