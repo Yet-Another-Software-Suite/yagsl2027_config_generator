@@ -828,11 +828,14 @@ export function LiveTunerControls({
   mode,
   wheelDiameterInches,
   feedforward = true,
+  auto = true,
 }: {
   mode: TuneMode
   wheelDiameterInches?: number
   /** Show and set the feedforward gains (s, v and a), not only the feedback ones. */
   feedforward?: boolean
+  /** Show Auto here; Guided Setup puts it under Advanced instead. */
+  auto?: boolean
 }) {
   return (
     // On a phone on its side, the gains sit beside the graph so both fit on the screen.
@@ -842,7 +845,7 @@ export function LiveTunerControls({
         <LiveTrace mode={mode} />
       </div>
       <div className="min-w-0 space-y-3">
-        <LiveAutoGains mode={mode} wheelDiameterInches={wheelDiameterInches} feedforward={feedforward} />
+        {auto && <LiveAutoGains mode={mode} wheelDiameterInches={wheelDiameterInches} feedforward={feedforward} />}
         <LiveGains mode={mode} feedforward={feedforward} />
         <ClosedLoopPeriod mode={mode} />
         <p className="text-xs text-muted-foreground">

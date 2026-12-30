@@ -74,6 +74,7 @@ import { DemoContext, DemoGyroFault, DemoModuleFaults } from "@/components/beta/
 import { GAIN_KEYS, LiveProvider, swerveTopics, useLive, useNtHas, useNtValue, useRobotState } from "@/components/live/live-context"
 import { LiveConnectionCard, RobotStatus, useConnected } from "@/components/live/live-connection"
 import { ON_BLOCKS_CHECKLIST, SafetyDialog } from "@/components/live/live-safety"
+import { LiveAutoGains } from "@/components/live/live-auto"
 import { LiveTunerControls, type TuneMode } from "@/components/live/live-tuner"
 import { LiveSwerveWidget, moduleOrder, SwerveWidget, WidgetViewContext, useWidgetView, type WidgetSelection, type WidgetView } from "@/components/beta/swerve-widget"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
@@ -444,7 +445,7 @@ function TuneStage({
           Stop
         </Button>
       </div>
-      <LiveTunerControls mode={mode} wheelDiameterInches={wheelDiameterInches} feedforward={feedforward} />
+      <LiveTunerControls mode={mode} wheelDiameterInches={wheelDiameterInches} feedforward={feedforward} auto={false} />
       {extra}
       <Button onClick={saveGains}>
         <Check className="h-4 w-4" />
@@ -456,6 +457,10 @@ function TuneStage({
           Advanced
         </CollapsibleTrigger>
         <CollapsibleContent className="mt-4 space-y-6">
+          <div>
+            <h4 className="mb-3 text-sm font-medium text-muted-foreground">Auto</h4>
+            <LiveAutoGains mode={mode} wheelDiameterInches={wheelDiameterInches} feedforward={feedforward} />
+          </div>
           <div>
             <h4 className="mb-3 text-sm font-medium text-muted-foreground">Feedforward</h4>
             <div className="flex items-center space-x-2">
@@ -471,7 +476,7 @@ function TuneStage({
             </div>
             <p id={`${mode}-tune-feedforward-description`} className="mt-2 max-w-prose text-sm text-muted-foreground">
               The feedforward only acts when the {mode} follows a motion profile, so it&apos;s off by default and Auto
-              only works out the feedback. Turn it on to see the feedforward gains and have Auto set them too.
+              above only works out the feedback. Turn it on to see the feedforward gains and have Auto set them too.
             </p>
           </div>
           {advanced}
@@ -1610,7 +1615,7 @@ function Wizard({
     case "tune-azimuth":
       body = (
         <div className="space-y-4">
-          <StageHeading title="Tune the azimuth">Step between 0° and 15°. Raise p until it overshoots, add d until it doesn't. Or press Auto.</StageHeading>
+          <StageHeading title="Tune the azimuth">Step between 0° and 15°. Raise p until it overshoots, add d until it doesn't. Or use Auto, under Advanced.</StageHeading>
           <TuneStage
             mode="azimuth"
             demo={demo}
@@ -1635,7 +1640,7 @@ function Wizard({
     case "tune-drive":
       body = (
         <div className="space-y-4">
-          <StageHeading title="Tune the drive">Raise p until the speed settles on the setpoint. Or press Auto.</StageHeading>
+          <StageHeading title="Tune the drive">Raise p until the speed settles on the setpoint. Or use Auto, under Advanced.</StageHeading>
           <TuneStage
             mode="drive"
             demo={demo}
