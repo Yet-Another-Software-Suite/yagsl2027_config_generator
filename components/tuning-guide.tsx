@@ -371,7 +371,7 @@ function LiveTuningSteps({
           <Step
             id={stepId("azimuth-tune")}
             title="Tune the azimuth PID."
-            detail="Switch the angle between 0 and 15 degrees, then edit these fields and watch every module track the target angle. Raise p until the wheels overshoot and swing back, then add d until the overshoot is gone. If they buzz, lower p a little. Leave i at 0:"
+            detail="Switch the angle between 0 and 15 degrees, then edit these fields and watch every module track the target angle. Raise p until the wheels overshoot and swing back, then add d until the overshoot is gone. If they buzz, lower p a little. Leave i at 0, and leave the feedforward at 0 unless you use a motion profile:"
             checked={checked("azimuth-tune")}
             onCheckedChange={onChange("azimuth-tune")}
           >
@@ -386,13 +386,13 @@ function LiveTuningSteps({
                 <NTPath>Tuning/swerve/modules/azimuth/feedback/d</NTPath>
               </li>
               <li>
-                <NTPath>Tuning/swerve/modules/azimuth/feedforward/s</NTPath> (optional)
+                <NTPath>Tuning/swerve/modules/azimuth/feedforward/s</NTPath> (only with a motion profile)
               </li>
               <li>
-                <NTPath>Tuning/swerve/modules/azimuth/feedforward/v</NTPath> (optional)
+                <NTPath>Tuning/swerve/modules/azimuth/feedforward/v</NTPath> (only with a motion profile)
               </li>
               <li>
-                <NTPath>Tuning/swerve/modules/azimuth/feedforward/a</NTPath> (optional)
+                <NTPath>Tuning/swerve/modules/azimuth/feedforward/a</NTPath> (only with a motion profile)
               </li>
               <li>
                 <NTPath>Tuning/swerve/modules/azimuth/angle</NTPath> (degrees, the target angle setpoint)
@@ -433,7 +433,7 @@ function LiveTuningSteps({
           <Step
             id={stepId("drive-tune")}
             title="Tune the drive PID."
-            detail="Set a target speed and raise feedback/p until it gets there quickly and holds. Leave i at 0. For a closer fit, tune the feedforward next: zero the feedback, raise feedforward/v until the speed settles on the target, then add p back:"
+            detail="Set a target speed and raise feedback/p until it gets there quickly and holds. Leave i at 0. The feedforward only acts with a motion profile, so leave it at 0 unless you use one. With one, zero the feedback, raise feedforward/v until the speed settles on the target, then add p back:"
             checked={checked("drive-tune")}
             onCheckedChange={onChange("drive-tune")}
           >
@@ -448,13 +448,13 @@ function LiveTuningSteps({
                 <NTPath>Tuning/swerve/modules/drive/feedback/d</NTPath>
               </li>
               <li>
-                <NTPath>Tuning/swerve/modules/drive/feedforward/s</NTPath> (optional)
+                <NTPath>Tuning/swerve/modules/drive/feedforward/s</NTPath> (only with a motion profile)
               </li>
               <li>
-                <NTPath>Tuning/swerve/modules/drive/feedforward/v</NTPath> (optional)
+                <NTPath>Tuning/swerve/modules/drive/feedforward/v</NTPath> (only with a motion profile)
               </li>
               <li>
-                <NTPath>Tuning/swerve/modules/drive/feedforward/a</NTPath> (optional)
+                <NTPath>Tuning/swerve/modules/drive/feedforward/a</NTPath> (only with a motion profile)
               </li>
               <li>
                 <NTPath>Tuning/swerve/modules/drive/velocity</NTPath> (meters per second, the target speed setpoint)
@@ -467,8 +467,8 @@ function LiveTuningSteps({
                 alt="An animation of the drive velocity against a 2 meters per second setpoint: with feedforward v too low it settles below, with v right it settles on 2 meters per second, and adding p makes it get there quickly and hold. The values are only an example."
                 width={720}
                 height={360}
-                caption="The feedforward step: v first, then p. The values are only an example."
-                printCaption="The result to aim for: v set so it settles on the setpoint, then p so it gets there fast and holds. The values are only an example."
+                caption="With a motion profile, the feedforward step: v first, then p. The values are only an example."
+                printCaption="With a motion profile, the result to aim for: v set so it settles on the setpoint, then p so it gets there fast and holds. The values are only an example."
               />
               <GuideFigure
                 src="/guide/yagsl-ascope-drive-graph.png"
@@ -996,14 +996,15 @@ function TuningGuideContent() {
                         overshoots. The angle motor needs only p and d, and the drive's v closes the gap I would.
                       </li>
                       <li>
-                        <strong>Tune the PID first.</strong> The drive already has a v: with <NTPath>v</NTPath> at 0,
+                        <strong>Tune the PID.</strong> The drive already has a v: with <NTPath>v</NTPath> at 0,
                         YAGSL works one out from the free speed of the motor you selected, so raising{" "}
                         <NTPath>p</NTPath> gets the drive to its speed.
                       </li>
                       <li>
-                        <strong>Then the feedforward, for a closer fit.</strong> <NTPath>s</NTPath>,{" "}
-                        <NTPath>v</NTPath> and <NTPath>a</NTPath> (kS, kV, kA) are optional. If the speed stops short
-                        of the target, raise <NTPath>v</NTPath>, not <NTPath>i</NTPath>.
+                        <strong>Leave the feedforward at 0 without a motion profile.</strong> <NTPath>s</NTPath>,{" "}
+                        <NTPath>v</NTPath> and <NTPath>a</NTPath> (kS, kV, kA) only act when the module follows a
+                        motion profile. With one, if the speed stops short of the target, raise <NTPath>v</NTPath>,
+                        not <NTPath>i</NTPath>.
                       </li>
                     </ul>
                   </>
@@ -1550,14 +1551,15 @@ function TuningGuideContent() {
                         overshoots. The angle motor needs only p and d, and the drive's v closes the gap I would.
                       </li>
                       <li>
-                        <strong>Tune the PID first.</strong> The drive already has a v: with <NTPath>v</NTPath> at 0,
+                        <strong>Tune the PID.</strong> The drive already has a v: with <NTPath>v</NTPath> at 0,
                         YAGSL works one out from the free speed of the motor you selected, so raising{" "}
                         <NTPath>p</NTPath> gets the drive to its speed.
                       </li>
                       <li>
-                        <strong>Then the feedforward, for a closer fit.</strong> <NTPath>s</NTPath>,{" "}
-                        <NTPath>v</NTPath> and <NTPath>a</NTPath> (kS, kV, kA) are optional. If the speed stops short
-                        of the target, raise <NTPath>v</NTPath>, not <NTPath>i</NTPath>.
+                        <strong>Leave the feedforward at 0 without a motion profile.</strong> <NTPath>s</NTPath>,{" "}
+                        <NTPath>v</NTPath> and <NTPath>a</NTPath> (kS, kV, kA) only act when the module follows a
+                        motion profile. With one, if the speed stops short of the target, raise <NTPath>v</NTPath>,
+                        not <NTPath>i</NTPath>.
                       </li>
                       <li>
                         <strong>You must redeploy to test.</strong> Editing the json file alone doesn't change
