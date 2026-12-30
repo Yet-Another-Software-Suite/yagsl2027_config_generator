@@ -55,7 +55,8 @@ export interface ModuleType {
    *   Swerve 7 of 10. Swerve XS: the one file found doesn't invert it, and the YAGSL maintainer says its absolute encoder is inverted. REV's modules run on SPARKs, which CTRE's
    *   generator doesn't cover.
    * - REV MAXSwerve: REV's MAXSwerve template inverts the turning encoder, "since the output shaft rotates in the
-   *   opposite direction of the steering motor", and not the motor.
+   *   opposite direction of the steering motor". YAGSL turns the module counterclockwise positive, so the angle motor
+   *   is inverted on every MAXSwerve too (the YAGSL maintainer).
    * - REV EasySwerve: REV's EasySwerve template doesn't invert the turning encoder, since "the output shaft rotates in
    *   the same direction as the steering motor". The motors can go on the top or bottom of the module, and the template
    *   inverts the drive motor when it's on the bottom and the turning motor when it's on top. So its configurations
@@ -124,7 +125,7 @@ export const MODULE_TYPES: ModuleType[] = [
   { id: "sds-mk5n", inversion: { driveMotor: true, angleMotor: false, absoluteEncoder: false, source: "CTRE's swerve generator" }, vendor: "SDS", name: "MK5n", wheelDiameter: 4, angleGearRatio: 287 / 11, configurations: MK5_R },
   {
     id: "rev-maxswerve",
-    inversion: { angleMotor: false, absoluteEncoder: true, source: "the vendor's own code" },
+    inversion: { angleMotor: true, absoluteEncoder: true, source: "the vendor's own code and the YAGSL maintainer" },
     vendor: "REV",
     name: "MAXSwerve",
     wheelDiameter: 3,
