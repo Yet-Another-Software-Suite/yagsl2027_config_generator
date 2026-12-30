@@ -475,8 +475,7 @@ function TuneStage({
               </Label>
             </div>
             <p id={`${mode}-tune-feedforward-description`} className="mt-2 max-w-prose text-sm text-muted-foreground">
-              The feedforward only acts when the {mode} follows a motion profile, so it&apos;s off by default and Auto
-              above only works out the feedback. Turn it on to see the feedforward gains and have Auto set them too.
+              {`The feedforward only acts when the ${mode} follows a motion profile, so it's off by default and Auto above only works out the feedback. Turn it on to see the feedforward gains and have Auto set them too.`}
             </p>
           </div>
           {advanced}
