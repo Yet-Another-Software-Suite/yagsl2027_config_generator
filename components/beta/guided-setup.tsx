@@ -392,6 +392,8 @@ function TuneStage({
   const state = useRobotState()
   const ready = state !== null && state.enabled && state.mode === "utility" && !state.eStop
   const [safety, setSafety] = useState(false)
+  // The feedforward only acts with a motion profile, so it's left alone unless turned on under Advanced.
+  const [feedforward, setFeedforward] = useState(false)
   useWidgetView({ showDesired: true, status: Object.fromEntries(MODULE_KEYS.map((m) => [m, on ? "active" : "idle"])) })
 
   const start = () => {
@@ -442,21 +444,39 @@ function TuneStage({
           Stop
         </Button>
       </div>
-      <LiveTunerControls mode={mode} wheelDiameterInches={wheelDiameterInches} />
+      <LiveTunerControls mode={mode} wheelDiameterInches={wheelDiameterInches} feedforward={feedforward} />
       {extra}
       <Button onClick={saveGains}>
         <Check className="h-4 w-4" />
         Keep these gains
       </Button>
-      {advanced && (
-        <Collapsible className="border-t border-border pt-4">
-          <CollapsibleTrigger className="group flex w-full items-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground">
-            <ChevronRight className="icon-medium h-4 w-4 motion-safe:transition-transform group-data-[state=open]:rotate-90" aria-hidden="true" />
-            Advanced
-          </CollapsibleTrigger>
-          <CollapsibleContent className="mt-4 space-y-6">{advanced}</CollapsibleContent>
-        </Collapsible>
-      )}
+      <Collapsible className="border-t border-border pt-4">
+        <CollapsibleTrigger className="group flex w-full items-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground">
+          <ChevronRight className="icon-medium h-4 w-4 motion-safe:transition-transform group-data-[state=open]:rotate-90" aria-hidden="true" />
+          Advanced
+        </CollapsibleTrigger>
+        <CollapsibleContent className="mt-4 space-y-6">
+          <div>
+            <h4 className="mb-3 text-sm font-medium text-muted-foreground">Feedforward</h4>
+            <div className="flex items-center space-x-2">
+              <Checkbox
+                id={`${mode}-tune-feedforward`}
+                aria-describedby={`${mode}-tune-feedforward-description`}
+                checked={feedforward}
+                onCheckedChange={(checked) => setFeedforward(checked === true)}
+              />
+              <Label htmlFor={`${mode}-tune-feedforward`} className="cursor-pointer">
+                Tune the feedforward (s, v and a)
+              </Label>
+            </div>
+            <p id={`${mode}-tune-feedforward-description`} className="mt-2 max-w-prose text-sm text-muted-foreground">
+              The feedforward only acts when the {mode} follows a motion profile, so it&apos;s off by default and Auto
+              only works out the feedback. Turn it on to see the feedforward gains and have Auto set them too.
+            </p>
+          </div>
+          {advanced}
+        </CollapsibleContent>
+      </Collapsible>
       <SafetyDialog
         open={safety}
         onOpenChange={setSafety}
@@ -1615,7 +1635,7 @@ function Wizard({
     case "tune-drive":
       body = (
         <div className="space-y-4">
-          <StageHeading title="Tune the drive">Raise feedforward v until the speed settles on the setpoint, then add p. Or press Auto.</StageHeading>
+          <StageHeading title="Tune the drive">Raise p until the speed settles on the setpoint. Or press Auto.</StageHeading>
           <TuneStage
             mode="drive"
             demo={demo}

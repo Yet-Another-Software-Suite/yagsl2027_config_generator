@@ -177,13 +177,19 @@ const GAIN_LABELS: Record<GainKey, string> = {
   a: "feedforward/a",
 }
 
-/** The six gains of one motor, read from the robot and sent back as you type. */
-export function LiveGains({ mode }: { mode: TuneMode }) {
+/** The feedback gains, the only ones shown when the feedforward isn't being tuned. */
+const FEEDBACK_KEYS: GainKey[] = ["p", "i", "d"]
+
+/**
+ * The gains of one motor, read from the robot and sent back as you type: all six, or only the feedback ones without
+ * the feedforward.
+ */
+export function LiveGains({ mode, feedforward = true }: { mode: TuneMode; feedforward?: boolean }) {
   const live = useLive()
   const t = swerveTopics(live.driveName)
   return (
-    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6 short:grid-cols-2!">
-      {GAIN_KEYS.map((key) => (
+    <div className={cn("grid grid-cols-2 gap-2 sm:grid-cols-3 short:grid-cols-2!", feedforward && "lg:grid-cols-6")}>
+      {(feedforward ? GAIN_KEYS : FEEDBACK_KEYS).map((key) => (
         <GainField key={key} topic={t[mode].gain(key)} label={GAIN_LABELS[key]} name={`${mode}-${key}`} />
       ))}
     </div>
@@ -818,7 +824,16 @@ function LatestReadings({
 
 /** Everything for tuning one motor: the setpoint, the graph and the gains. */
 /** @param wheelDiameterInches The wheel diameter from the config, so Auto doesn't ask for it. */
-export function LiveTunerControls({ mode, wheelDiameterInches }: { mode: TuneMode; wheelDiameterInches?: number }) {
+export function LiveTunerControls({
+  mode,
+  wheelDiameterInches,
+  feedforward = true,
+}: {
+  mode: TuneMode
+  wheelDiameterInches?: number
+  /** Show and set the feedforward gains (s, v and a), not only the feedback ones. */
+  feedforward?: boolean
+}) {
   return (
     // On a phone on its side, the gains sit beside the graph so both fit on the screen.
     <div className="space-y-3 short:grid short:grid-cols-[3fr_2fr] short:gap-4 short:space-y-0">
@@ -827,8 +842,8 @@ export function LiveTunerControls({ mode, wheelDiameterInches }: { mode: TuneMod
         <LiveTrace mode={mode} />
       </div>
       <div className="min-w-0 space-y-3">
-        <LiveAutoGains mode={mode} wheelDiameterInches={wheelDiameterInches} />
-        <LiveGains mode={mode} />
+        <LiveAutoGains mode={mode} wheelDiameterInches={wheelDiameterInches} feedforward={feedforward} />
+        <LiveGains mode={mode} feedforward={feedforward} />
         <ClosedLoopPeriod mode={mode} />
         <p className="text-xs text-muted-foreground">
           Type a gain, then click away: the robot uses it on its next loop. Don&apos;t press Enter, it disables the

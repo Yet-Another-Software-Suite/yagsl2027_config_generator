@@ -57,7 +57,16 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
  * voltage step, each way, fit the feedforward to how they moved, and get the feedback from an LQR. The gains are
  * then sent to the robot, which uses them at once.
  */
-export function LiveAutoGains({ mode, wheelDiameterInches }: { mode: TuneMode; wheelDiameterInches?: number }) {
+export function LiveAutoGains({
+  mode,
+  wheelDiameterInches,
+  feedforward = true,
+}: {
+  mode: TuneMode
+  wheelDiameterInches?: number
+  /** Send the fitted feedforward (s, v and a) too, not only the feedback gains worked out from it. */
+  feedforward?: boolean
+}) {
   const live = useLive()
   const t = swerveTopics(live.driveName)
   const modules = useModuleNames()
@@ -214,7 +223,9 @@ export function LiveAutoGains({ mode, wheelDiameterInches }: { mode: TuneMode; w
             })()
       // A long delay can call for negative feedback, which would push the wrong way: use none instead.
       const all = { p: Math.max(0, gains.p), i: 0, d: Math.max(0, gains.d), s: Math.max(0, ff.ks), v: ff.kv, a: ka }
-      for (const [key, value] of Object.entries(all)) {
+      // Without feedforward tuning, the fit only works out the feedback; the robot keeps its own s, v and a.
+      const sent = feedforward ? all : { p: all.p, i: all.i, d: all.d }
+      for (const [key, value] of Object.entries(sent)) {
         live.nt.set(t[mode].gain(key as keyof typeof all), Number(value.toPrecision(6)))
       }
       setResult({
@@ -288,9 +299,8 @@ export function LiveAutoGains({ mode, wheelDiameterInches }: { mode: TuneMode; w
           </div>
         )}
         <span className="text-xs text-muted-foreground">
-          {mode === "drive"
-            ? "Drives every wheel slowly, then quickly, each way, and works out all six gains."
-            : "Turns every wheel slowly, then quickly, each way, and works out all six gains."}
+          {mode === "drive" ? "Drives every wheel slowly, then quickly, each way," : "Turns every wheel slowly, then quickly, each way,"}{" "}
+          {feedforward ? "and works out all six gains." : "and works out the feedback gains."}
         </span>
       </div>
       {!ready && !busy && <p className="text-xs text-muted-foreground">Turn {mode} tuning on to use Auto.</p>}
