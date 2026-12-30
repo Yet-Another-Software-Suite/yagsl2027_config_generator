@@ -98,7 +98,7 @@ export function SiteFooter({ className }: { className?: string }) {
       <div className="container mx-auto flex flex-col items-center justify-between gap-4 px-4 md:flex-row">
         <p className="text-center text-sm leading-loose text-muted-foreground md:text-left">
           Made with 💚 by nstrike, Rivet, and Yet Another Software Suite, and tested by{" "}
-          <TeamLink team="8243" href="https://www.instagram.com/astrocircuits_8243/and" /> and{" "}
+          <TeamLink team="8243" href="https://www.instagram.com/astrocircuits_8243/" /> and{" "}
           <TeamLink team="2399" href="https://frc2399.org" />!
         </p>
         <a
